@@ -1,0 +1,16 @@
+# Dependências, builds e cache
+node_modules/
+dist/
+.wrangler/
+*.tsbuildinfo
+
+# Segredos e variáveis locais (nunca subir)
+.env
+.env.*
+!.env.example
+*.local
+pswr.txt
+
+# Sistema operacional
+.DS_Store
+Thumbs.db

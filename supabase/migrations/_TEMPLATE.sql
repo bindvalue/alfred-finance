@@ -1,0 +1,14 @@
+-- Modelo para novas funcionalidades.
+-- Renomeie para: <AAAAMMDDHHMMSS>_<nome_curto>.sql  (ex.: 20261215120000_budgets.sql)
+-- Regras: 1) nunca edite migrations antigas  2) toda tabela tem user_id + RLS
+--         3) registre a etapa na tabela de supabase/README.md
+
+-- create table public.minha_tabela (
+--   id         uuid primary key default gen_random_uuid(),
+--   user_id    uuid not null references public.profiles(id) on delete cascade,
+--   created_at timestamptz not null default now()
+-- );
+-- create index minha_tabela_user_idx on public.minha_tabela(user_id);
+-- alter table public.minha_tabela enable row level security;
+-- create policy "minha_tabela: dono tudo" on public.minha_tabela
+--   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

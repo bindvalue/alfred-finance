@@ -1,0 +1,11 @@
+{
+  "name": "alfred-finance-root",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix alfred-finance run dev",
+    "build": "npm --prefix alfred-finance ci && npm --prefix alfred-finance run build",
+    "build:app": "npm --prefix alfred-finance run build",
+    "preview": "npm --prefix alfred-finance run preview",
+    "deploy": "npx wrangler deploy"
+  }
+}

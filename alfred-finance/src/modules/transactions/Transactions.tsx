@@ -1,0 +1,127 @@
+import { useState } from 'react'
+import { Landmark, List, MoreHorizontal, Pencil, Plus, Table2, Tags, Trash2 } from 'lucide-react'
+import { Topbar } from '@/components/layout/Layout'
+import { Badge } from '@/components/ui/Badge'
+import { Button } from '@/components/ui/Button'
+import { Card } from '@/components/ui/Card'
+import { Dropdown } from '@/components/ui/Dropdown'
+import { FilterBar } from '@/components/ui/FilterBar'
+import { categoryMeta, PAYMENT_METHODS } from '@/data/categories'
+import { useFinance } from '@/context/FinanceContext'
+import { formatBRL, formatDate } from '@/utils/format'
+import type { CategoryMeta, Transaction, TxType } from '@/types'
+import { CategoryManagerModal } from './CategoryManagerModal'
+import { ExpenseSpreadsheet } from './ExpenseSpreadsheet'
+import { TransactionModal } from './TransactionModal'
+import { cn } from '@/utils/cn'
+
+export function Transactions() {
+  const { filtered, filters, setFilters, categories, removeTransaction, removeTransactionGroup } = useFinance()
+  const [viewMode, setViewMode] = useState<'sheet' | 'list'>('sheet')
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<Transaction | null>(null)
+  const [catModal, setCatModal] = useState<{ open: boolean; kind?: TxType; onCreated?: (c: CategoryMeta) => void }>({ open: false })
+
+  const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
+  const expense = filtered.filter((t) => t.type === 'expense').reduce((a, t) => a + t.amount, 0)
+
+  const openNew = () => { setEditing(null); setOpen(true) }
+  const openCategories = (kind?: TxType, onCreated?: (c: CategoryMeta) => void) => setCatModal({ open: true, kind, onCreated })
+
+  return (
+    <>
+      <Topbar
+        title="Lançamentos"
+        subtitle="Planilha visual de gastos, parcelas e recorrências."
+        actions={
+          <>
+            <div className="flex h-10 rounded-xl border border-line bg-elevated p-0.5 text-xs font-medium">
+              <button type="button" onClick={() => setViewMode('sheet')}
+                className={cn('flex items-center gap-1.5 rounded-[10px] px-3 transition', viewMode === 'sheet' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}>
+                <Table2 size={14} />Planilha
+              </button>
+              <button type="button" onClick={() => setViewMode('list')}
+                className={cn('flex items-center gap-1.5 rounded-[10px] px-3 transition', viewMode === 'list' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}>
+                <List size={14} />Lista
+              </button>
+            </div>
+            <Button variant="secondary" onClick={() => openCategories()}><Tags size={16} />Categorias</Button>
+            <Button onClick={openNew}><Plus size={16} />Novo lançamento</Button>
+          </>
+        }
+      />
+
+      <FilterBar filters={filters} onChange={setFilters} />
+
+      {viewMode === 'sheet' ? (
+        <ExpenseSpreadsheet
+          onEdit={(t) => { setEditing(t); setOpen(true) }}
+          onOpenCategories={openCategories}
+        />
+      ) : (
+        <Card className="mt-4 overflow-hidden">
+          {filtered.length === 0 ? (
+            <div className="py-16 text-center text-sm text-muted">Nenhum lançamento encontrado com esses filtros.</div>
+          ) : (
+            <ul className="divide-y divide-line">
+              {filtered.map((t) => {
+                const cat = categoryMeta(t.category, categories)
+                return (
+                  <li key={t.id} className="flex items-center gap-3 px-4 py-3 hover:bg-elevated/50">
+                    <span className="h-9 w-1 shrink-0 rounded-full" style={{ background: cat.color }} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium">{t.description}</span>
+                        {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={11} />Open Finance</Badge>}
+                        {t.installment && <Badge>{t.installment.current}/{t.installment.total}</Badge>}
+                        {t.recurrence === 'monthly' && <Badge>Fixa</Badge>}
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted">
+                        {cat.label} · {formatDate(t.date)} · {PAYMENT_METHODS.find((p) => p.value === t.paymentMethod)?.label}
+                      </div>
+                    </div>
+                    <Badge tone={t.status === 'paid' ? 'pos' : 'warn'} className="hidden sm:inline-flex">
+                      {t.status === 'paid' ? (t.type === 'income' ? 'Recebido' : 'Pago') : 'Pendente'}
+                    </Badge>
+                    <div className={`money w-28 text-right text-sm font-semibold ${t.type === 'income' ? 'text-pos' : 'text-ink'}`}>
+                      {t.type === 'income' ? '+' : '−'} {formatBRL(t.amount)}
+                    </div>
+                    <Dropdown trigger={<MoreHorizontal size={18} />} items={[
+                      { label: 'Editar', icon: <Pencil size={14} />, onClick: () => { setEditing(t); setOpen(true) } },
+                      { label: 'Excluir', icon: <Trash2 size={14} />, danger: true, onClick: () => removeTransaction(t.id) },
+                      ...(t.installmentGroupId ? [{
+                        label: 'Excluir todas as parcelas',
+                        icon: <Trash2 size={14} />,
+                        danger: true,
+                        onClick: () => removeTransactionGroup(t.installmentGroupId!),
+                      }] : []),
+                    ]} />
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <div className="flex justify-end gap-6 border-t border-line bg-elevated/40 px-4 py-3 text-sm">
+            <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
+            <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
+            <span className="text-muted">Saldo <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>
+          </div>
+        </Card>
+      )}
+
+      <TransactionModal
+        open={open}
+        onClose={() => setOpen(false)}
+        editing={editing}
+        onOpenCategories={(kind, cb) => openCategories(kind, cb)}
+      />
+
+      <CategoryManagerModal
+        open={catModal.open}
+        onClose={() => setCatModal({ open: false })}
+        defaultKind={catModal.kind}
+        onCreated={catModal.onCreated}
+      />
+    </>
+  )
+}

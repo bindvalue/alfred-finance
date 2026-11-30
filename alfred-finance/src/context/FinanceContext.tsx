@@ -1,0 +1,140 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { CategoryMeta, Filters, OpenFinanceState, Profile, Theme, Transaction, TxType } from '@/types'
+import { DEFAULT_CATEGORIES } from '@/data/categories'
+import { useLocalStorage } from '@/hooks/useLocalStorage'
+import { filterTransactions } from '@/services/financeEngine'
+import type { FinanceData, FinanceRepository } from '@/services/repositories/types'
+import { Splash } from '@/context/AuthContext'
+import { currentMonth, uid } from '@/utils/format'
+
+interface FinanceContextValue {
+  profile: Profile
+  setProfile: (p: Profile) => void
+  transactions: Transaction[]
+  filtered: Transaction[]
+  addTransaction: (t: Omit<Transaction, 'id' | 'source'>) => void
+  addTransactions: (list: Omit<Transaction, 'id' | 'source'>[]) => void
+  updateTransaction: (t: Transaction) => void
+  removeTransaction: (id: string) => void
+  removeTransactionGroup: (groupId: string) => void
+  importTransactions: (t: Transaction[]) => void
+  categories: CategoryMeta[]
+  customCategories: CategoryMeta[]
+  addCategory: (input: { label: string; color: string; kind: TxType }) => CategoryMeta
+  removeCategory: (id: string) => void
+  filters: Filters
+  setFilters: (f: Partial<Filters>) => void
+  theme: Theme
+  toggleTheme: () => void
+  openFinance: OpenFinanceState
+  setOpenFinance: (s: OpenFinanceState) => void
+  resetDemo: () => void
+  storage: 'local' | 'supabase'
+  syncError: string | null
+  clearSyncError: () => void
+}
+
+const Ctx = createContext<FinanceContextValue | null>(null)
+
+const DEFAULT_FILTERS: Filters = {
+  month: currentMonth(),
+  dateMode: 'month',
+  category: 'all',
+  type: 'all',
+  recurrence: 'all',
+  search: '',
+}
+
+export function FinanceProvider({ repo, children }: { repo: FinanceRepository; children: ReactNode }) {
+  const [data, setData] = useState<FinanceData | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [theme, setTheme] = useLocalStorage<Theme>('alfred:theme', 'dark')
+  const [filters, setFiltersState] = useState<Filters>(DEFAULT_FILTERS)
+
+  useEffect(() => {
+    let alive = true
+    repo.load().then((d) => alive && setData(d)).catch((e: Error) => alive && setLoadError(e.message))
+    return () => { alive = false }
+  }, [repo])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+  }, [theme])
+
+  const setFilters = useCallback((f: Partial<Filters>) => setFiltersState((p) => ({ ...p, ...f })), [])
+
+  /** Atualização otimista: a UI muda na hora, a gravação ocorre em segundo plano. */
+  const persist = useCallback((job: Promise<unknown>) => {
+    job.catch((e: Error) => setSyncError(e.message))
+  }, [])
+
+  const value = useMemo<FinanceContextValue | null>(() => {
+    if (!data) return null
+    const patch = (p: Partial<FinanceData>) => setData((d) => (d ? { ...d, ...p } : d))
+    const customCategories = data.customCategories ?? []
+    const categories = [...DEFAULT_CATEGORIES, ...customCategories]
+
+    return {
+      profile: data.profile,
+      setProfile: (p) => { patch({ profile: p }); persist(repo.saveProfile(p)) },
+      transactions: data.transactions,
+      filtered: filterTransactions(data.transactions, filters),
+      addTransaction: (t) => {
+        const tx: Transaction = { ...t, id: uid(), source: 'manual' }
+        setData((d) => d && { ...d, transactions: [...d.transactions, tx] })
+        persist(repo.upsertTransactions([tx]))
+      },
+      addTransactions: (list) => {
+        if (!list.length) return
+        const created = list.map<Transaction>((t) => ({ ...t, id: uid(), source: 'manual' }))
+        setData((d) => d && { ...d, transactions: [...d.transactions, ...created] })
+        persist(repo.upsertTransactions(created))
+      },
+      updateTransaction: (t) => {
+        setData((d) => d && { ...d, transactions: d.transactions.map((x) => (x.id === t.id ? t : x)) })
+        persist(repo.upsertTransactions([t]))
+      },
+      removeTransaction: (id) => {
+        setData((d) => d && { ...d, transactions: d.transactions.filter((x) => x.id !== id) })
+        persist(repo.deleteTransaction(id))
+      },
+      removeTransactionGroup: (groupId) => {
+        setData((d) => d && { ...d, transactions: d.transactions.filter((x) => x.installmentGroupId !== groupId) })
+        persist(repo.deleteTransactionGroup(groupId))
+      },
+      importTransactions: (t) => {
+        setData((d) => d && { ...d, transactions: [...d.transactions, ...t] })
+        persist(repo.upsertTransactions(t))
+      },
+      categories,
+      customCategories,
+      addCategory: ({ label, color, kind }) => {
+        const cat: CategoryMeta = { id: `cat-${uid().slice(0, 8)}`, label: label.trim(), color, kind, custom: true }
+        setData((d) => d && { ...d, customCategories: [...d.customCategories, cat] })
+        persist(repo.upsertCategory(cat))
+        return cat
+      },
+      removeCategory: (id) => {
+        setData((d) => d && { ...d, customCategories: d.customCategories.filter((c) => c.id !== id) })
+        persist(repo.deleteCategory(id))
+      },
+      filters, setFilters, theme,
+      toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+      openFinance: data.openFinance,
+      setOpenFinance: (s) => { patch({ openFinance: s }); persist(repo.saveOpenFinance(s)) },
+      resetDemo: () => { repo.reset().then(setData).catch((e: Error) => setSyncError(e.message)) },
+      storage: repo.kind, syncError, clearSyncError: () => setSyncError(null),
+    }
+  }, [data, filters, theme, syncError, repo, persist, setFilters, setTheme])
+
+  if (loadError) return <Splash text={`Não foi possível carregar seus dados: ${loadError}`} />
+  if (!value) return <Splash />
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useFinance() {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('useFinance deve ser usado dentro de <FinanceProvider>')
+  return v
+}

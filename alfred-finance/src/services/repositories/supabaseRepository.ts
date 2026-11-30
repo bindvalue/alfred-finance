@@ -1,0 +1,151 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { emptyOpenFinance } from '@/services/openFinanceService'
+import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, Transaction } from '@/types'
+import type { FinanceData, FinanceRepository } from './types'
+
+/** Perfil de um usuário novo: tudo zerado (sem dados de demonstração). */
+export const emptyProfile: Profile = {
+  name: '', monthlyIncome: 0, currentBalance: 0, reserveGoal: 0, reserveCurrent: 0,
+  fixedExpenses: [], estimates: {},
+}
+
+/* ---------- mapeadores snake_case (DB) <-> camelCase (app) ---------- */
+type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const txFromRow = (r: Row): Transaction => ({
+  id: r.id, type: r.type, description: r.description, amount: Number(r.amount),
+  category: r.category as CategoryId, date: r.date, recurrence: r.recurrence,
+  installment: r.installment_total ? { current: r.installment_current, total: r.installment_total } : undefined,
+  installmentGroupId: r.installment_group_id ?? undefined,
+  paymentMethod: r.payment_method, status: r.status, source: r.source, externalId: r.external_id ?? undefined,
+})
+
+const txToRow = (t: Transaction, userId: string): Row => ({
+  id: t.id, user_id: userId, type: t.type, description: t.description, amount: t.amount,
+  category: t.category, date: t.date, recurrence: t.recurrence,
+  installment_current: t.recurrence === 'installment' ? t.installment?.current ?? null : null,
+  installment_total: t.recurrence === 'installment' ? t.installment?.total ?? null : null,
+  installment_group_id: t.installmentGroupId ?? null,
+  payment_method: t.paymentMethod, status: t.status, source: t.source, external_id: t.externalId ?? null,
+})
+
+const fail = (error: { message: string } | null) => { if (error) throw new Error(error.message) }
+const inList = (ids: string[]) => `(${ids.map((i) => `"${i}"`).join(',')})`
+
+export function createSupabaseRepository(db: SupabaseClient, userId: string): FinanceRepository {
+  /** Mantém a tabela igual ao conjunto enviado: upsert dos novos + apaga os removidos. */
+  async function syncSet(table: string, rows: Row[], onConflict = 'user_id,id') {
+    if (rows.length) fail((await db.from(table).upsert(rows, { onConflict })).error)
+    const ids = rows.map((r) => r.id as string)
+    const del = db.from(table).delete().eq('user_id', userId)
+    fail((ids.length ? await del.not('id', 'in', inList(ids)) : await del).error)
+  }
+
+  async function load(): Promise<FinanceData> {
+    const [p, fx, tx, cs, ac, im, cats] = await Promise.all([
+      db.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      db.from('fixed_expenses').select('*').eq('user_id', userId).order('created_at'),
+      db.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false }),
+      db.from('of_consents').select('*').eq('user_id', userId),
+      db.from('of_accounts').select('*').eq('user_id', userId),
+      db.from('of_transactions').select('*').eq('user_id', userId),
+      db.from('categories').select('*').eq('user_id', userId).order('created_at'),
+    ])
+    ;[p, fx, tx, cs, ac, im, cats].forEach((r) => fail(r.error))
+
+    const profile: Profile = p.data
+      ? {
+          name: p.data.name, monthlyIncome: Number(p.data.monthly_income), currentBalance: Number(p.data.current_balance),
+          reserveGoal: Number(p.data.reserve_goal), reserveCurrent: Number(p.data.reserve_current),
+          estimates: p.data.estimates ?? {},
+          fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({ id: f.id, name: f.name, amount: Number(f.amount), category: f.category })),
+        }
+      : emptyProfile
+
+    return {
+      profile,
+      transactions: (tx.data ?? []).map(txFromRow),
+      customCategories: (cats.data ?? []).map<CategoryMeta>((c) => ({
+        id: c.id, label: c.label, color: c.color, kind: c.kind, custom: true,
+      })),
+      openFinance: {
+        ...emptyOpenFinance,
+        lastSync: p.data?.of_last_sync ?? undefined,
+        consents: (cs.data ?? []).map((c) => ({
+          id: c.id, provider: c.provider, institution: c.institution, scopes: c.scopes,
+          grantedAt: c.granted_at, expiresAt: c.expires_at,
+        })),
+        accounts: (ac.data ?? []).map((a) => ({
+          id: a.id, institution: a.institution, type: a.type, mask: a.mask, balance: Number(a.balance),
+        })),
+        imported: (im.data ?? []).map<ExternalTransaction>((e) => ({
+          id: e.id, accountId: e.account_id, date: e.date, description: e.description, amount: Number(e.amount),
+          suggestedCategory: e.suggested_category, matchedTransactionId: e.matched_transaction_id ?? undefined,
+        })),
+      },
+    }
+  }
+
+  return {
+    kind: 'supabase',
+    load,
+
+    async saveProfile(p) {
+      fail((await db.from('profiles').upsert({
+        id: userId, name: p.name, monthly_income: p.monthlyIncome, current_balance: p.currentBalance,
+        reserve_goal: p.reserveGoal, reserve_current: p.reserveCurrent, estimates: p.estimates,
+      })).error)
+      await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
+        id: f.id, user_id: userId, name: f.name, amount: f.amount, category: f.category,
+      })), 'id')
+    },
+
+    async upsertTransactions(txs) {
+      if (!txs.length) return
+      fail((await db.from('transactions').upsert(txs.map((t) => txToRow(t, userId)))).error)
+    },
+
+    async deleteTransaction(id) {
+      fail((await db.from('transactions').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
+    async deleteTransactionGroup(groupId) {
+      fail((await db.from('transactions').delete().eq('installment_group_id', groupId).eq('user_id', userId)).error)
+    },
+
+    async upsertCategory(cat) {
+      fail((await db.from('categories').upsert({
+        user_id: userId, id: cat.id, label: cat.label, color: cat.color, kind: cat.kind,
+      }, { onConflict: 'user_id,id' })).error)
+    },
+
+    async deleteCategory(id) {
+      fail((await db.from('categories').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
+    async saveOpenFinance(s) {
+      await syncSet('of_consents', s.consents.map((c) => ({
+        user_id: userId, id: c.id, provider: c.provider, institution: c.institution,
+        scopes: c.scopes, granted_at: c.grantedAt, expires_at: c.expiresAt,
+      })))
+      await syncSet('of_accounts', s.accounts.map((a) => ({
+        user_id: userId, id: a.id, institution: a.institution, type: a.type, mask: a.mask, balance: a.balance,
+      })))
+      await syncSet('of_transactions', s.imported.map((e) => ({
+        user_id: userId, id: e.id, account_id: e.accountId, date: e.date, description: e.description,
+        amount: e.amount, suggested_category: e.suggestedCategory, matched_transaction_id: e.matchedTransactionId ?? null,
+      })))
+      fail((await db.from('profiles').update({ of_last_sync: s.lastSync ?? null }).eq('id', userId)).error)
+    },
+
+    async reset() {
+      for (const t of ['of_transactions', 'of_accounts', 'of_consents', 'transactions', 'fixed_expenses', 'categories'])
+        fail((await db.from(t).delete().eq('user_id', userId)).error)
+      fail((await db.from('profiles').upsert({
+        id: userId, name: '', monthly_income: 0, current_balance: 0, reserve_goal: 0,
+        reserve_current: 0, estimates: {}, of_last_sync: null,
+      })).error)
+      return load()
+    },
+  }
+}

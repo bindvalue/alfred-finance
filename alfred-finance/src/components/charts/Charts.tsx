@@ -1,0 +1,115 @@
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, Pie, PieChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis, ComposedChart,
+} from 'recharts'
+import { formatBRL, formatBRLCompact, monthLabel } from '@/utils/format'
+import { categoryMeta } from '@/data/categories'
+import type { CategoryId, CategoryMeta, ProjectionPoint } from '@/types'
+
+const axis = { stroke: 'rgb(var(--muted))', fontSize: 12, tickLine: false, axisLine: false } as const
+const POS = 'rgb(var(--pos))', NEG = 'rgb(var(--neg))', GOLD = 'rgb(var(--gold))'
+
+function MoneyTooltip({ active, payload, label }: { active?: boolean; payload?: { name: string; value: number; color?: string }[]; label?: string }) {
+  if (!active || !payload?.length) return null
+  return (
+    <div className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs shadow-card">
+      {label && <div className="mb-1 font-medium capitalize text-ink">{label}</div>}
+      {payload.map((p) => (
+        <div key={p.name} className="flex items-center justify-between gap-4">
+          <span className="text-muted">{p.name}</span>
+          <span className="money font-medium text-ink">{formatBRL(p.value)}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function CashflowChart({ data }: { data: { label: string; income: number; expense: number }[] }) {
+  return (
+    <ResponsiveContainer width="100%" height={240}>
+      <BarChart data={data} barGap={4}>
+        <CartesianGrid vertical={false} stroke="rgb(var(--line))" strokeDasharray="3 3" />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis {...axis} tickFormatter={formatBRLCompact} width={64} />
+        <Tooltip content={<MoneyTooltip />} cursor={{ fill: 'rgb(var(--line) / 0.3)' }} />
+        <Bar dataKey="income" name="Receitas" fill={POS} radius={[6, 6, 0, 0]} maxBarSize={22} />
+        <Bar dataKey="expense" name="Despesas" fill={NEG} radius={[6, 6, 0, 0]} maxBarSize={22} />
+      </BarChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function CategoryDonut({ data, categories }: { data: { category: CategoryId; value: number }[]; categories?: CategoryMeta[] }) {
+  const rows = data.map((d) => {
+    const meta = categoryMeta(d.category, categories)
+    return { name: meta.label, value: d.value, color: meta.color }
+  })
+  const total = rows.reduce((a, b) => a + b.value, 0)
+  if (!rows.length) return <p className="py-16 text-center text-sm text-muted">Sem despesas neste mês.</p>
+  return (
+    <div className="flex flex-col items-center gap-4 sm:flex-row">
+      <div className="relative h-48 w-48 shrink-0">
+        <ResponsiveContainer>
+          <PieChart>
+            <Pie data={rows} dataKey="value" innerRadius={60} outerRadius={88} paddingAngle={2} stroke="none">
+              {rows.map((r) => <Cell key={r.name} fill={r.color} />)}
+            </Pie>
+            <Tooltip content={<MoneyTooltip />} />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-xs text-muted">Total</span>
+          <span className="money text-sm font-semibold">{formatBRL(total)}</span>
+        </div>
+      </div>
+      <ul className="w-full space-y-1.5 text-sm">
+        {rows.slice(0, 6).map((r) => (
+          <li key={r.name} className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-muted">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: r.color }} />{r.name}
+            </span>
+            <span className="money">{formatBRL(r.value)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function BalanceChart({ data }: { data: { label: string; balance: number }[] }) {
+  return (
+    <ResponsiveContainer width="100%" height={240}>
+      <AreaChart data={data}>
+        <defs>
+          <linearGradient id="bal" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GOLD} stopOpacity={0.35} />
+            <stop offset="100%" stopColor={GOLD} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid vertical={false} stroke="rgb(var(--line))" strokeDasharray="3 3" />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis {...axis} tickFormatter={formatBRLCompact} width={64} />
+        <Tooltip content={<MoneyTooltip />} />
+        <Area dataKey="balance" name="Saldo" stroke={GOLD} strokeWidth={2} fill="url(#bal)" />
+      </AreaChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function ProjectionChart({ data }: { data: ProjectionPoint[] }) {
+  const rows = data.map((p) => ({ ...p, label: monthLabel(p.month) }))
+  return (
+    <ResponsiveContainer width="100%" height={280}>
+      <ComposedChart data={rows}>
+        <CartesianGrid vertical={false} stroke="rgb(var(--line))" strokeDasharray="3 3" />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis {...axis} tickFormatter={formatBRLCompact} width={64} />
+        <Tooltip content={<MoneyTooltip />} cursor={{ fill: 'rgb(var(--line) / 0.3)' }} />
+        <Legend wrapperStyle={{ fontSize: 12 }} />
+        <Bar dataKey="income" name="Receita" fill={POS} radius={[6, 6, 0, 0]} maxBarSize={20} />
+        <Bar dataKey="expense" name="Despesa" fill={NEG} radius={[6, 6, 0, 0]} maxBarSize={20} />
+        <Line dataKey="balance" name="Saldo projetado" stroke={GOLD} strokeWidth={2.5} dot={{ r: 3 }} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  )
+}

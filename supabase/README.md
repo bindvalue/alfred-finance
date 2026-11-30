@@ -1,0 +1,77 @@
+# Alfred — Banco de dados (Supabase)
+
+Cada etapa da construção do banco é uma **migration SQL numerada** em
+[`migrations/`](./migrations). Elas são **incrementais e imutáveis**: nunca edite uma
+migration já aplicada; para mudar algo, crie uma nova.
+
+## Índice das etapas
+
+| # | Arquivo | O que faz |
+|---|---------|-----------|
+| 1 | `20261130170000_base_helpers.sql` | Extensões, domínio `alfred_category`, função `set_updated_at()` |
+| 2 | `20261130170100_profiles_and_fixed_expenses.sql` | Perfil financeiro, despesas fixas, trigger de criação no signup, RLS |
+| 3 | `20261130170200_transactions.sql` | Lançamentos mensais (entradas/saídas), índices, RLS |
+| 4 | `20261130170300_wish_simulations.sql` | Simulações salvas do "novo brinquedo", RLS |
+| 5 | `20261130170400_open_finance.sql` | Consentimentos, contas, movimentações importadas, tokens (só service role), RLS |
+| 6 | `20261130170500_monthly_summary_view.sql` | View `monthly_summary` (receita/despesa por mês e categoria) |
+| 7 | `20261130180000_custom_categories_and_installments.sql` | Categorias customizadas (`categories`), liberação do domínio e `installment_group_id` |
+
+Outros arquivos:
+- [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
+- [`migrations/_TEMPLATE.sql`](./migrations/_TEMPLATE.sql) — modelo para novas funcionalidades.
+
+## Status de aplicação
+
+| Projeto | Ref | Etapas aplicadas |
+|---|---|---|
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–7 (30/11/2026, via MCP) |
+
+> As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
+> do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou
+> `supabase db pull` antes para alinhar o histórico e evitar reaplicar.
+
+## Como aplicar
+
+### Opção A — SQL Editor (mais simples)
+1. Crie o projeto em https://supabase.com/dashboard.
+2. Abra **SQL Editor → New query**.
+3. Cole e execute cada arquivo de `migrations/` **na ordem do índice**.
+
+### Opção B — Supabase CLI (recomendado, versionado)
+```powershell
+npm i -g supabase            # ou: npx supabase ...
+supabase login
+supabase link --project-ref <SEU_PROJECT_REF>
+supabase db push             # aplica as migrations pendentes
+```
+
+## Configurar o frontend
+1. No painel: **Project Settings → API**. Copie `Project URL` e a chave `anon public`.
+2. Copie `alfred-finance/.env.example` para `alfred-finance/.env.local` e preencha.
+3. **Authentication → Providers → Email**: habilitado. Para testar rápido, desative
+   "Confirm email" (ou confirme pelo e-mail recebido).
+4. `npm run dev`. Sem as variáveis, o app roda em **modo local** (localStorage).
+
+> A chave `anon` é pública por design; a segurança vem do **RLS**, ativo em todas as tabelas.
+> **Nunca** coloque a `service_role` no frontend.
+
+## Adicionando uma nova funcionalidade
+1. Copie `migrations/_TEMPLATE.sql` para `migrations/<AAAAMMDDHHMMSS>_<nome>.sql`.
+2. Escreva a mudança (tabela/coluna + RLS + índices).
+3. Adicione uma linha na tabela de índice acima.
+4. Aplique (SQL Editor ou `supabase db push`).
+5. Atualize o repositório do frontend: `src/services/repositories/supabaseRepository.ts`.
+
+## Modelo de dados (resumo)
+```
+auth.users 1─1 profiles 1─* fixed_expenses
+                   │
+                   ├─* categories
+                   ├─* transactions ◄── of_transactions.matched_transaction_id
+                   ├─* wish_simulations
+                   ├─* of_consents
+                   ├─* of_accounts
+                   ├─* of_transactions
+                   └─* of_provider_tokens   (somente service role / backend)
+```
+Toda tabela tem `user_id` e policies `auth.uid() = user_id`.

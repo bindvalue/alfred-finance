@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tokens Alfred: grafite/carvão + âmbar suave. Valores em "R G B". */
+:root {
+  --bg: 244 243 240;
+  --surface: 255 255 255;
+  --elevated: 250 249 246;
+  --line: 226 223 216;
+  --ink: 28 28 30;
+  --muted: 110 110 116;
+  --gold: 168 124 40;
+  --pos: 38 130 80;
+  --neg: 192 56 52;
+  --warn: 190 120 20;
+}
+.dark {
+  --bg: 18 18 20;
+  --surface: 28 28 31;
+  --elevated: 38 38 42;
+  --line: 54 54 60;
+  --ink: 244 244 246;
+  --muted: 152 152 160;
+  --gold: 212 175 90;
+  --pos: 80 200 130;
+  --neg: 236 100 96;
+  --warn: 232 170 70;
+}
+
+@layer base {
+  html { color-scheme: light dark; }
+  body { @apply bg-bg text-ink font-sans antialiased; }
+  * { @apply border-line; }
+  :focus-visible { @apply outline-none ring-2 ring-gold/60; }
+}
+
+@layer components {
+  /* Entrada em cascata: cada bloco do módulo sobe com pequeno atraso. */
+  .page-enter > * { animation: rise-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .page-enter > *:nth-child(1) { animation-delay: 0ms; }
+  .page-enter > *:nth-child(2) { animation-delay: 50ms; }
+  .page-enter > *:nth-child(3) { animation-delay: 100ms; }
+  .page-enter > *:nth-child(4) { animation-delay: 150ms; }
+  .page-enter > *:nth-child(5) { animation-delay: 200ms; }
+  .page-enter > *:nth-child(n+6) { animation-delay: 250ms; }
+  .page-leave { animation: fade-out 140ms ease-in both; }
+  button, a, input, select { transition-property: color, background-color, border-color, box-shadow, transform, opacity, filter; transition-duration: 180ms; transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  body { transition: background-color 300ms ease, color 300ms ease; }
+
+  @keyframes alfred-draw-a {
+    0% { stroke-dashoffset: 70; opacity: 0; }
+    15% { opacity: 1; }
+    100% { stroke-dashoffset: 0; opacity: 1; }
+  }
+  @keyframes alfred-draw-tie {
+    0% { stroke-dashoffset: 32; opacity: 0; }
+    15% { opacity: 1; }
+    100% { stroke-dashoffset: 0; opacity: 1; }
+  }
+  @keyframes alfred-fill {
+    0% { opacity: 0; }
+    100% { opacity: 1; }
+  }
+  @keyframes alfred-knot {
+    0% { opacity: 0; transform: scale(0.5); }
+    55% { opacity: 1; transform: scale(1.24); filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.8)); }
+    100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.35)); }
+  }
+  @keyframes alfred-halo {
+    0% { opacity: 0; transform: scale(0.6); }
+    45% { opacity: 0.45; transform: scale(1.8); }
+    100% { opacity: 0; transform: scale(2.2); }
+  }
+
+  .alfred-draw-a { stroke-dasharray: 70; animation: alfred-draw-a 1s ease-in-out both; }
+  .alfred-draw-tie { stroke-dasharray: 32; animation: alfred-draw-tie 0.82s ease-in-out 0.18s both; }
+  .alfred-fill-tie { animation: alfred-fill 0.45s ease-in-out 0.72s both; }
+  .alfred-knot { transform-origin: 24px 27.5px; animation: alfred-knot 0.52s ease-in-out 0.82s both; }
+  .alfred-halo { transform-origin: 24px 27.5px; animation: alfred-halo 0.65s ease-in-out 0.85s both; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+}
+
+@layer utilities {
+  .money { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+}
