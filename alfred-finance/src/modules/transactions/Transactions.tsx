@@ -83,7 +83,7 @@ export function Transactions() {
                     <Badge tone={t.status === 'paid' ? 'pos' : 'warn'} className="hidden sm:inline-flex">
                       {t.status === 'paid' ? (t.type === 'income' ? 'Recebido' : 'Pago') : 'Pendente'}
                     </Badge>
-                    <div className={`money w-28 text-right text-sm font-semibold ${t.type === 'income' ? 'text-pos' : 'text-ink'}`}>
+                    <div className={`money shrink-0 text-right text-sm font-semibold sm:w-28 ${t.type === 'income' ? 'text-pos' : 'text-ink'}`}>
                       {t.type === 'income' ? '+' : '−'} {formatBRL(t.amount)}
                     </div>
                     <Dropdown trigger={<MoreHorizontal size={18} />} items={[
@@ -101,7 +101,7 @@ export function Transactions() {
               })}
             </ul>
           )}
-          <div className="flex justify-end gap-6 border-t border-line bg-elevated/40 px-4 py-3 text-sm">
+          <div className="flex flex-wrap justify-between gap-x-5 gap-y-1.5 border-t border-line bg-elevated/40 px-4 py-3 text-sm sm:justify-end">
             <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
             <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
             <span className="text-muted">Saldo <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>

@@ -111,14 +111,14 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
         <Input label="Descrição" value={d.description} onChange={(e) => set('description', e.target.value)}
           placeholder="Ex.: Parcela do carro, Conta de luz…" autoFocus />
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input label={!editing && d.recurrence === 'installment' && amountMode === 'total' ? 'Valor total' : 'Valor'}
             money value={d.amount || ''} onChange={(e) => set('amount', Number(e.target.value))} />
           <DatePicker label={!editing && d.recurrence === 'installment' ? 'Data da 1ª parcela' : 'Data'}
             value={d.date} onChange={(v) => set('date', v)} />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select
             label="Categoria"
             value={d.category}
@@ -137,14 +137,14 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
           <Select label="Forma de pagamento" value={d.paymentMethod} onChange={(v) => set('paymentMethod', v as PaymentMethod)} options={PAYMENT_METHODS} />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select label="Recorrência" value={d.recurrence} onChange={(v) => set('recurrence', v as Recurrence)} options={RECURRENCES} />
           <Select label="Status" value={d.status} onChange={(v) => set('status', v as TxStatus)} options={STATUSES} />
         </div>
 
         {d.recurrence === 'installment' && (
           <div className="space-y-3 rounded-2xl border border-line bg-elevated/60 p-3.5">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input label="Parcela inicial" type="number" min={1} max={inst.total} value={inst.current}
                 onChange={(e) => setInst((p) => ({ ...p, current: Math.max(1, Math.min(p.total, Number(e.target.value) || 1)) }))} />
               <Input label="Total de parcelas" type="number" min={Math.max(2, inst.current)} max={120} value={inst.total}
@@ -153,7 +153,7 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
 
             {!editing && (
               <>
-                <div className="grid grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-end">
                   <DatePicker label="Última parcela (range)" value={endDate} min={d.date} onChange={onChangeEndDate} />
                   <div>
                     <span className="mb-1.5 block text-xs font-medium text-muted">Valor informado</span>
@@ -179,7 +179,7 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
 
         {!editing && d.recurrence === 'monthly' && (
           <div className="space-y-2 rounded-2xl border border-line bg-elevated/60 p-3.5">
-            <div className="grid grid-cols-2 gap-3 items-center">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
               <Input label="Repetir nos próximos (meses)" type="number" min={1} max={24} value={repeatMonths}
                 onChange={(e) => setRepeatMonths(Math.max(1, Math.min(24, Number(e.target.value) || 1)))} />
               <div className="pt-4 text-xs text-muted">

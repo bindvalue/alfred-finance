@@ -37,7 +37,7 @@ export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (
         <DateRangePicker value={range} onChange={(dateRange) => onChange({ dateRange })} />
       )}
 
-      <div className="w-44">
+      <div className="w-full sm:w-44">
         <Select
           value={filters.category}
           onChange={(v) => onChange({ category: v as CategoryId | 'all' })}
@@ -49,7 +49,7 @@ export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (
         />
       </div>
 
-      <div className="w-36">
+      <div className="w-full sm:w-36">
         <Select
           value={filters.recurrence}
           onChange={(v) => onChange({ recurrence: v as Recurrence | 'all' })}
@@ -72,7 +72,7 @@ export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (
         ))}
       </div>
 
-      <div className="relative min-w-44 flex-1">
+      <div className="relative w-full min-w-0 sm:min-w-44 sm:flex-1">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
         <input className={cn(fieldClass, 'pl-9')} placeholder="Buscar lançamento…" value={filters.search}
           onChange={(e) => onChange({ search: e.target.value })} />

@@ -49,7 +49,7 @@ export function ProfileModule() {
             <Input label="Salário / renda mensal líquida" money value={draft.monthlyIncome || ''} onChange={(e) => patch({ monthlyIncome: num(e.target.value) })} />
             <Input label="Saldo atual em conta" money value={draft.currentBalance || ''} onChange={(e) => patch({ currentBalance: Number(e.target.value) || 0 })}
               hint="Ponto de partida das projeções." />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input label="Meta de reserva" money value={draft.reserveGoal || ''} onChange={(e) => patch({ reserveGoal: num(e.target.value) })} hint="Sugestão: 6× seus gastos." />
               <Input label="Reserva atual" money value={draft.reserveCurrent || ''} onChange={(e) => patch({ reserveCurrent: num(e.target.value) })} />
             </div>
@@ -62,7 +62,7 @@ export function ProfileModule() {
             subtitle={`Total ${formatBRL(m.variableTotal)}`}
             action={<Button size="sm" variant="ghost" onClick={() => { setOnCatCreated(undefined); setCatOpen(true) }}><Plus size={14} />Categoria</Button>}
           />
-          <div className="grid grid-cols-2 gap-3 p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 p-5">
             {estimateCats.map((c) => (
               <Input key={c.id} label={c.label} money value={draft.estimates[c.id] || ''}
                 onChange={(e) => patch({ estimates: { ...draft.estimates, [c.id]: num(e.target.value) } })} />
