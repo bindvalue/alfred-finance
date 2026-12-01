@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, Transaction } from '@/types'
+import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, Transaction, WishSimulation } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 /** Perfil de um usuário novo: tudo zerado (sem dados de demonstração). */
@@ -42,7 +42,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
   }
 
   async function load(): Promise<FinanceData> {
-    const [p, fx, tx, cs, ac, im, cats] = await Promise.all([
+    const [p, fx, tx, cs, ac, im, cats, ws] = await Promise.all([
       db.from('profiles').select('*').eq('id', userId).maybeSingle(),
       db.from('fixed_expenses').select('*').eq('user_id', userId).order('created_at'),
       db.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false }),
@@ -50,8 +50,9 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       db.from('of_accounts').select('*').eq('user_id', userId),
       db.from('of_transactions').select('*').eq('user_id', userId),
       db.from('categories').select('*').eq('user_id', userId).order('created_at'),
+      db.from('wish_simulations').select('*').eq('user_id', userId).order('updated_at', { ascending: false }),
     ])
-    ;[p, fx, tx, cs, ac, im, cats].forEach((r) => fail(r.error))
+    ;[p, fx, tx, cs, ac, im, cats, ws].forEach((r) => fail(r.error))
 
     const profile: Profile = p.data
       ? {
@@ -67,6 +68,11 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       transactions: (tx.data ?? []).map(txFromRow),
       customCategories: (cats.data ?? []).map<CategoryMeta>((c) => ({
         id: c.id, label: c.label, color: c.color, kind: c.kind, custom: true,
+      })),
+      wishes: (ws.data ?? []).map<WishSimulation>((w) => ({
+        id: w.id, label: w.label, kind: w.kind, input: w.input, result: w.result, verdict: w.verdict,
+        status: w.status ?? 'planning', notes: w.notes ?? '',
+        createdAt: w.created_at, updatedAt: w.updated_at ?? w.created_at,
       })),
       openFinance: {
         ...emptyOpenFinance,
@@ -123,6 +129,18 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       fail((await db.from('categories').delete().eq('id', id).eq('user_id', userId)).error)
     },
 
+    async upsertWish(w) {
+      fail((await db.from('wish_simulations').upsert({
+        id: w.id, user_id: userId, label: w.label, kind: w.kind,
+        input: w.input, result: w.result, verdict: w.verdict,
+        status: w.status, notes: w.notes,
+      })).error)
+    },
+
+    async deleteWish(id) {
+      fail((await db.from('wish_simulations').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
     async saveOpenFinance(s) {
       await syncSet('of_consents', s.consents.map((c) => ({
         user_id: userId, id: c.id, provider: c.provider, institution: c.institution,
@@ -139,7 +157,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
     },
 
     async reset() {
-      for (const t of ['of_transactions', 'of_accounts', 'of_consents', 'transactions', 'fixed_expenses', 'categories'])
+      for (const t of ['of_transactions', 'of_accounts', 'of_consents', 'wish_simulations', 'transactions', 'fixed_expenses', 'categories'])
         fail((await db.from(t).delete().eq('user_id', userId)).error)
       fail((await db.from('profiles').upsert({
         id: userId, name: '', monthly_income: 0, current_balance: 0, reserve_goal: 0,

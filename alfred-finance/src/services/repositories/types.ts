@@ -1,10 +1,11 @@
-import type { CategoryMeta, OpenFinanceState, Profile, Transaction } from '@/types'
+import type { CategoryMeta, OpenFinanceState, Profile, Transaction, WishSimulation } from '@/types'
 
 export interface FinanceData {
   profile: Profile
   transactions: Transaction[]
   openFinance: OpenFinanceState
   customCategories: CategoryMeta[]
+  wishes: WishSimulation[]
 }
 
 /**
@@ -21,6 +22,8 @@ export interface FinanceRepository {
   deleteTransactionGroup(groupId: string): Promise<void>
   upsertCategory(cat: CategoryMeta): Promise<void>
   deleteCategory(id: string): Promise<void>
+  upsertWish(wish: WishSimulation): Promise<void>
+  deleteWish(id: string): Promise<void>
   saveOpenFinance(state: OpenFinanceState): Promise<void>
   /** Restaura o estado inicial (demo no local; limpa os dados no Supabase). */
   reset(): Promise<FinanceData>

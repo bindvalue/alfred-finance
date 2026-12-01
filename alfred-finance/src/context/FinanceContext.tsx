@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { CategoryMeta, Filters, OpenFinanceState, Profile, Theme, Transaction, TxType } from '@/types'
+import type { CategoryMeta, Filters, OpenFinanceState, Profile, Theme, Transaction, TxType, WishSimulation } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { filterTransactions } from '@/services/financeEngine'
@@ -23,6 +23,9 @@ interface FinanceContextValue {
   addCategory: (input: { label: string; color: string; kind: TxType }) => CategoryMeta
   updateCategory: (cat: CategoryMeta) => void
   removeCategory: (id: string) => void
+  wishes: WishSimulation[]
+  saveWish: (wish: Omit<WishSimulation, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: string }) => WishSimulation
+  removeWish: (id: string) => void
   filters: Filters
   setFilters: (f: Partial<Filters>) => void
   theme: Theme
@@ -142,6 +145,28 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       removeCategory: (id) => {
         setData((d) => d && { ...d, customCategories: d.customCategories.filter((c) => c.id !== id) })
         persist(repo.deleteCategory(id))
+      },
+      wishes: data.wishes ?? [],
+      saveWish: (input) => {
+        const now = new Date().toISOString()
+        const wish: WishSimulation = {
+          ...input,
+          id: input.id ?? uid(),
+          label: input.label.trim(),
+          createdAt: input.createdAt ?? now,
+          updatedAt: now,
+        }
+        setData((d) => {
+          if (!d) return d
+          const next = [wish, ...(d.wishes ?? []).filter((w) => w.id !== wish.id)]
+          return { ...d, wishes: next }
+        })
+        persist(repo.upsertWish(wish))
+        return wish
+      },
+      removeWish: (id) => {
+        setData((d) => d && { ...d, wishes: (d.wishes ?? []).filter((w) => w.id !== id) })
+        persist(repo.deleteWish(id))
       },
       filters, setFilters, theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),

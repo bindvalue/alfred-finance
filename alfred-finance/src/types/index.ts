@@ -107,6 +107,21 @@ export interface WishAlternative {
   verdict: Verdict
 }
 
+export type WishStatus = 'planning' | 'approved' | 'acquired' | 'archived'
+
+export interface WishSimulation {
+  id: string
+  label: string
+  kind: WishInput['kind']
+  input: WishInput
+  result: WishResult
+  verdict: Verdict
+  status: WishStatus
+  notes: string
+  createdAt: string
+  updatedAt: string
+}
+
 /* ---------- Projeção / Conselhos ---------- */
 export interface ProjectionPoint {
   month: string

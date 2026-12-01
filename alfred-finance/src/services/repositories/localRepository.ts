@@ -1,6 +1,6 @@
 import { buildSeedTransactions, seedProfile } from '@/data/seed'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryMeta, OpenFinanceState, Profile, Transaction } from '@/types'
+import type { CategoryMeta, OpenFinanceState, Profile, Transaction, WishSimulation } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 const K = {
@@ -8,6 +8,7 @@ const K = {
   tx: 'alfred:transactions',
   of: 'alfred:open-finance',
   cat: 'alfred:categories',
+  wish: 'alfred:wishes',
 }
 
 function read<T>(key: string, fallback: () => T): T {
@@ -24,6 +25,7 @@ const demo = (): FinanceData => ({
   transactions: buildSeedTransactions(),
   openFinance: emptyOpenFinance,
   customCategories: [],
+  wishes: [],
 })
 
 export const localRepository: FinanceRepository = {
@@ -34,6 +36,7 @@ export const localRepository: FinanceRepository = {
       transactions: read<Transaction[]>(K.tx, buildSeedTransactions),
       openFinance: read<OpenFinanceState>(K.of, () => emptyOpenFinance),
       customCategories: read<CategoryMeta[]>(K.cat, () => []),
+      wishes: read<WishSimulation[]>(K.wish, () => []),
     }
   },
   async saveProfile(p) { write(K.profile, p) },
@@ -58,10 +61,18 @@ export const localRepository: FinanceRepository = {
   async deleteCategory(id) {
     write(K.cat, read<CategoryMeta[]>(K.cat, () => []).filter((c) => c.id !== id))
   },
+  async upsertWish(wish) {
+    const all = read<WishSimulation[]>(K.wish, () => [])
+    const next = [wish, ...all.filter((w) => w.id !== wish.id)].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    write(K.wish, next)
+  },
+  async deleteWish(id) {
+    write(K.wish, read<WishSimulation[]>(K.wish, () => []).filter((w) => w.id !== id))
+  },
   async saveOpenFinance(s) { write(K.of, s) },
   async reset() {
     const d = demo()
-    write(K.profile, d.profile); write(K.tx, d.transactions); write(K.of, d.openFinance); write(K.cat, [])
+    write(K.profile, d.profile); write(K.tx, d.transactions); write(K.of, d.openFinance); write(K.cat, []); write(K.wish, [])
     return d
   },
 }
