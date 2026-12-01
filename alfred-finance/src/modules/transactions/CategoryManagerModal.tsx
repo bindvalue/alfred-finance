@@ -3,7 +3,7 @@ import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { ColorPicker } from '@/components/ui/ColorPicker'
-import { Input, fieldClass } from '@/components/ui/Input'
+import { Input } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { CATEGORY_COLORS } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
@@ -85,7 +85,7 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
                 if (e.key === 'Enter') { e.preventDefault(); saveEdit(c) }
                 if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); setEditingId(null) }
               }}
-              className={cn(fieldClass, 'h-8 flex-1 rounded-lg px-2.5 text-sm')}
+              className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-elevated px-2.5 text-sm text-ink placeholder:text-muted/70 transition hover:border-muted/50 focus:border-gold/60"
               placeholder="Nome da categoria"
             />
             <button
@@ -93,7 +93,7 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
               aria-label="Salvar categoria"
               disabled={!editLabel.trim()}
               onClick={() => saveEdit(c)}
-              className="rounded-lg bg-pos/15 p-1.5 text-pos hover:bg-pos/25 disabled:opacity-40"
+              className="shrink-0 rounded-lg bg-pos/15 p-1.5 text-pos hover:bg-pos/25 disabled:opacity-40"
             >
               <Check size={14} />
             </button>
@@ -101,7 +101,7 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
               type="button"
               aria-label="Cancelar edição"
               onClick={() => setEditingId(null)}
-              className="rounded-lg p-1.5 text-muted hover:bg-line/50 hover:text-ink"
+              className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-line/50 hover:text-ink"
             >
               <X size={14} />
             </button>

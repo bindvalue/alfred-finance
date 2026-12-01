@@ -123,9 +123,9 @@ export function ColorPicker({
       aria-expanded={open}
       onClick={() => setOpen((o) => !o)}
       className={cn(
-        fieldClass,
-        'flex items-center justify-between gap-2 text-left',
-        compact ? 'h-8 w-auto rounded-lg px-2' : 'w-full',
+        compact
+          ? 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-elevated px-2 text-xs text-ink transition hover:border-muted/50 focus:border-gold/60'
+          : cn(fieldClass, 'flex w-full items-center justify-between gap-2 text-left'),
         open && 'border-gold/60 ring-2 ring-gold/30',
         className,
       )}
