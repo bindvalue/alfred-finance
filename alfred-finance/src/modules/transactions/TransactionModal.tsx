@@ -59,7 +59,11 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
 
   const save = () => {
     if (editing) {
-      updateTransaction({ ...d, installment: d.recurrence === 'installment' ? inst : undefined } as Transaction)
+      updateTransaction({
+        ...d,
+        paidAt: d.status === 'paid' ? (d.paidAt ?? todayISO()) : undefined,
+        installment: d.recurrence === 'installment' ? inst : undefined,
+      } as Transaction)
       onClose()
       return
     }
@@ -73,6 +77,7 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
         installment: { current: inst.current + i, total: inst.total },
         installmentGroupId: groupId,
         status: i === 0 ? d.status : 'pending',
+        paidAt: i === 0 && d.status === 'paid' ? (d.paidAt ?? todayISO()) : undefined,
       }))
       addTransactions(batch)
       onClose()
@@ -84,13 +89,18 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
         ...d,
         date: addMonthsToDate(d.date, i),
         status: i === 0 ? d.status : 'pending',
+        paidAt: i === 0 && d.status === 'paid' ? (d.paidAt ?? todayISO()) : undefined,
       }))
       addTransactions(batch)
       onClose()
       return
     }
 
-    addTransaction({ ...d, installment: undefined })
+    addTransaction({
+      ...d,
+      paidAt: d.status === 'paid' ? (d.paidAt ?? todayISO()) : undefined,
+      installment: undefined,
+    })
     onClose()
   }
 
@@ -139,8 +149,28 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select label="Recorrência" value={d.recurrence} onChange={(v) => set('recurrence', v as Recurrence)} options={RECURRENCES} />
-          <Select label="Status" value={d.status} onChange={(v) => set('status', v as TxStatus)} options={STATUSES} />
+          <Select
+            label="Status"
+            value={d.status}
+            onChange={(v) => {
+              const nextStatus = v as TxStatus
+              setD((p) => ({
+                ...p,
+                status: nextStatus,
+                paidAt: nextStatus === 'paid' ? (p.paidAt ?? todayISO()) : undefined,
+              }))
+            }}
+            options={STATUSES}
+          />
         </div>
+
+        {d.status === 'paid' && (
+          <DatePicker
+            label={d.type === 'income' ? 'Recebido em (data efetiva)' : 'Pago em (data efetiva)'}
+            value={d.paidAt ?? todayISO()}
+            onChange={(v) => set('paidAt', v)}
+          />
+        )}
 
         {d.recurrence === 'installment' && (
           <div className="space-y-3 rounded-2xl border border-line bg-elevated/60 p-3.5">

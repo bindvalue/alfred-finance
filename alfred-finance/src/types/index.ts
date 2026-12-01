@@ -31,6 +31,7 @@ export interface Transaction {
   installmentGroupId?: string
   paymentMethod: PaymentMethod
   status: TxStatus
+  paidAt?: string // YYYY-MM-DD (data efetiva de pagamento/recebimento)
   source: TxSource
   externalId?: string // id no provedor Open Finance (conciliação)
 }
@@ -54,6 +55,8 @@ export interface Profile {
   currentBalance: number
 }
 
+export type StatusFilter = 'all' | 'pending' | 'overdue' | 'future' | 'paid'
+
 export interface Filters {
   month: string // YYYY-MM
   dateMode: 'month' | 'range'
@@ -61,6 +64,7 @@ export interface Filters {
   category: CategoryId | 'all'
   type: TxType | 'all'
   recurrence: Recurrence | 'all'
+  status: StatusFilter
   search: string
 }
 

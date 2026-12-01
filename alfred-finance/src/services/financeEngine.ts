@@ -2,7 +2,7 @@ import type {
   Advice, CategoryId, Filters, Profile, ProjectionPoint, Transaction, Verdict,
   WishAlternative, WishInput, WishPaymentMode, WishResult,
 } from '@/types'
-import { addMonths, currentMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf } from '@/utils/format'
+import { addMonths, currentMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO } from '@/utils/format'
 
 /* =====================================================================
  * financeEngine — funções puras (sem React, sem I/O). Podem ser movidas
@@ -12,9 +12,22 @@ import { addMonths, currentMonth, formatBRL, formatPct, monthDiff, monthLabel, m
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 
 /* ---------- Lançamentos ---------- */
+export type TxVisualState = 'paid' | 'early' | 'overdue' | 'due_today' | 'scheduled'
+
+export function getTxVisualState(tx: Transaction, today = todayISO()): TxVisualState {
+  if (tx.status === 'paid') {
+    if ((tx.paidAt && tx.paidAt < tx.date) || tx.date > today) return 'early'
+    return 'paid'
+  }
+  if (tx.date < today) return 'overdue'
+  if (tx.date === today) return 'due_today'
+  return 'scheduled'
+}
+
 export function filterTransactions(txs: Transaction[], f: Filters): Transaction[] {
   const q = f.search.trim().toLowerCase()
   const useRange = f.dateMode === 'range' && f.dateRange?.start && f.dateRange?.end
+  const today = todayISO()
   return txs
     .filter((t) =>
       useRange
@@ -24,6 +37,14 @@ export function filterTransactions(txs: Transaction[], f: Filters): Transaction[
     .filter((t) => f.category === 'all' || t.category === f.category)
     .filter((t) => f.type === 'all' || t.type === f.type)
     .filter((t) => f.recurrence === 'all' || t.recurrence === f.recurrence)
+    .filter((t) => {
+      if (f.status === 'all') return true
+      if (f.status === 'paid') return t.status === 'paid'
+      if (f.status === 'pending') return t.status === 'pending'
+      if (f.status === 'overdue') return t.status === 'pending' && t.date < today
+      if (f.status === 'future') return t.status === 'pending' && t.date > today
+      return true
+    })
     .filter((t) => !q || t.description.toLowerCase().includes(q))
     .sort((a, b) => (a.date < b.date ? 1 : -1))
 }

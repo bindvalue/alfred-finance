@@ -17,7 +17,8 @@ const txFromRow = (r: Row): Transaction => ({
   category: r.category as CategoryId, date: r.date, recurrence: r.recurrence,
   installment: r.installment_total ? { current: r.installment_current, total: r.installment_total } : undefined,
   installmentGroupId: r.installment_group_id ?? undefined,
-  paymentMethod: r.payment_method, status: r.status, source: r.source, externalId: r.external_id ?? undefined,
+  paymentMethod: r.payment_method, status: r.status, paidAt: r.paid_at ?? undefined,
+  source: r.source, externalId: r.external_id ?? undefined,
 })
 
 const txToRow = (t: Transaction, userId: string): Row => ({
@@ -26,7 +27,9 @@ const txToRow = (t: Transaction, userId: string): Row => ({
   installment_current: t.recurrence === 'installment' ? t.installment?.current ?? null : null,
   installment_total: t.recurrence === 'installment' ? t.installment?.total ?? null : null,
   installment_group_id: t.installmentGroupId ?? null,
-  payment_method: t.paymentMethod, status: t.status, source: t.source, external_id: t.externalId ?? null,
+  payment_method: t.paymentMethod, status: t.status,
+  paid_at: t.status === 'paid' ? (t.paidAt ?? t.date) : null,
+  source: t.source, external_id: t.externalId ?? null,
 })
 
 const fail = (error: { message: string } | null) => { if (error) throw new Error(error.message) }

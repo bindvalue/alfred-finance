@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, Clock, Landmark, MoreHorizontal, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Check, CheckCheck, Landmark, MoreHorizontal, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -10,7 +10,8 @@ import { Select } from '@/components/ui/Select'
 import { categoryMeta, expenseCategories, incomeCategories, RECURRENCES } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import type { CategoryId, CategoryMeta, Recurrence, Transaction, TxType } from '@/types'
-import { addMonthsToDate, currentMonth, formatBRL, todayISO, uid } from '@/utils/format'
+import { addMonthsToDate, currentMonth, formatBRL, formatDateShort, todayISO, uid } from '@/utils/format'
+import { TxStatusControl } from './TxStatusControl'
 import { cn } from '@/utils/cn'
 
 interface Props {
@@ -21,8 +22,9 @@ interface Props {
 export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
   const {
     filtered, transactions, filters, setFilters, categories, profile,
-    addTransaction, addTransactions, updateTransaction, removeTransaction, removeTransactionGroup,
+    addTransaction, addTransactions, updateTransaction, settleTransactions, removeTransaction, removeTransactionGroup,
   } = useFinance()
+  const today = todayISO()
 
   const defaultDate = filters.month === currentMonth() ? todayISO() : `${filters.month}-10`
   const [qType, setQType] = useState<TxType>('expense')
@@ -120,7 +122,18 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
   const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
   const expenses = filtered.filter((t) => t.type === 'expense')
   const expense = expenses.reduce((a, t) => a + t.amount, 0)
-  const pending = expenses.filter((t) => t.status === 'pending').reduce((a, t) => a + t.amount, 0)
+  const paidIncome = filtered.filter((t) => t.type === 'income' && t.status === 'paid').reduce((a, t) => a + t.amount, 0)
+  const paidExpense = expenses.filter((t) => t.status === 'paid').reduce((a, t) => a + t.amount, 0)
+  const pendingIncome = filtered.filter((t) => t.type === 'income' && t.status === 'pending').reduce((a, t) => a + t.amount, 0)
+  const pendingExpense = expenses.filter((t) => t.status === 'pending').reduce((a, t) => a + t.amount, 0)
+  const duePending = useMemo(
+    () => filtered.filter((t) => t.status === 'pending' && t.date <= today),
+    [filtered, today],
+  )
+  const settleDue = () => {
+    if (!duePending.length) return
+    settleTransactions(duePending.map((t) => ({ id: t.id, status: 'paid', paidAt: today })))
+  }
 
   const byCat = useMemo(() => {
     const map = new Map<CategoryId, number>()
@@ -173,13 +186,20 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-elevated/40 px-4 py-3">
           <div className="text-xs font-medium text-muted">
-            Planilha de gastos · clique em qualquer campo para editar
+            Planilha de gastos · clique no status para efetivar ou antecipar
           </div>
-          {missingFixed.length > 0 && (
-            <Button size="sm" variant="secondary" onClick={launchFixed}>
-              <Sparkles size={14} className="text-gold" />Lançar fixas do perfil ({missingFixed.length})
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {duePending.length > 0 && (
+              <Button size="sm" variant="secondary" onClick={settleDue}>
+                <CheckCheck size={14} className="text-pos" />Quitar vencidos ({duePending.length})
+              </Button>
+            )}
+            {missingFixed.length > 0 && (
+              <Button size="sm" variant="secondary" onClick={launchFixed}>
+                <Sparkles size={14} className="text-gold" />Lançar fixas do perfil ({missingFixed.length})
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Linha de inserção rápida */}
@@ -287,17 +307,7 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
                   return (
                     <tr key={t.id} className="group hover:bg-elevated/35">
                       <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          onClick={() => updateTransaction({ ...t, status: t.status === 'paid' ? 'pending' : 'paid' })}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition',
-                            t.status === 'paid' ? 'bg-pos/15 text-pos hover:bg-pos/25' : 'bg-warn/15 text-warn hover:bg-warn/25',
-                          )}
-                        >
-                          {t.status === 'paid' ? <Check size={12} /> : <Clock size={12} />}
-                          {t.status === 'paid' ? (t.type === 'income' ? 'Receb.' : 'Pago') : 'Pend.'}
-                        </button>
+                        <TxStatusControl tx={t} compact />
                       </td>
 
                       <td className="px-3 py-2">
@@ -314,11 +324,18 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
                             className={cn(fieldClass, 'h-8 rounded-lg px-2 text-xs')}
                           />
                         ) : (
-                          <button type="button" onClick={() => { setEditingDescId(t.id); setEditingDescVal(t.description) }}
-                            className="flex w-full items-center gap-2 text-left font-medium hover:text-gold">
-                            <span className="truncate">{t.description}</span>
-                            {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={10} />OF</Badge>}
-                          </button>
+                          <div>
+                            <button type="button" onClick={() => { setEditingDescId(t.id); setEditingDescVal(t.description) }}
+                              className="flex w-full items-center gap-2 text-left font-medium hover:text-gold">
+                              <span className="truncate">{t.description}</span>
+                              {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={10} />OF</Badge>}
+                            </button>
+                            {t.status === 'paid' && t.paidAt && t.paidAt !== t.date && (
+                              <div className="mt-0.5 text-[11px] text-muted">
+                                Efetivado em {formatDateShort(t.paidAt)}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -378,6 +395,17 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
 
                       <td className="px-2 py-2 text-right">
                         <Dropdown trigger={<MoreHorizontal size={16} />} items={[
+                          {
+                            label: t.status === 'paid'
+                              ? 'Marcar como pendente'
+                              : t.type === 'income' ? 'Marcar como recebido' : 'Marcar como pago',
+                            icon: t.status === 'paid' ? <RotateCcw size={14} /> : <Check size={14} />,
+                            onClick: () => updateTransaction({
+                              ...t,
+                              status: t.status === 'paid' ? 'pending' : 'paid',
+                              paidAt: t.status === 'paid' ? undefined : today,
+                            }),
+                          },
                           { label: 'Editar detalhes', icon: <Pencil size={14} />, onClick: () => onEdit(t) },
                           { label: 'Excluir', icon: <Trash2 size={14} />, danger: true, onClick: () => removeTransaction(t.id) },
                           ...(t.installmentGroupId ? [{
@@ -396,11 +424,24 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
           </div>
         )}
 
-        <div className="flex flex-wrap justify-end gap-5 border-t border-line bg-elevated/40 px-4 py-3 text-sm">
-          <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
-          <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
-          <span className="text-muted">Pendentes <b className="money ml-1 text-warn">{formatBRL(pending)}</b></span>
-          <span className="text-muted">Saldo <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-line bg-elevated/40 px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+            <span>
+              Realizado <b className={cn('money ml-1', paidIncome - paidExpense >= 0 ? 'text-pos' : 'text-neg')}>
+                {formatBRL(paidIncome - paidExpense)}
+              </b>
+            </span>
+            {pendingIncome > 0 && (
+              <span>A receber <b className="money ml-1 text-pos">{formatBRL(pendingIncome)}</b></span>
+            )}
+            <span>A pagar <b className="money ml-1 text-warn">{formatBRL(pendingExpense)}</b></span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
+            <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
+            <span className="text-muted">Previsto <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>
+            <span className="text-muted">Saldo em conta <b className={cn('money ml-1', profile.currentBalance >= 0 ? 'text-gold' : 'text-neg')}>{formatBRL(profile.currentBalance)}</b></span>
+          </div>
         </div>
       </Card>
     </div>

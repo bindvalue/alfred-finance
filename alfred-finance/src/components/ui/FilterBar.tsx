@@ -5,7 +5,7 @@ import { MonthPicker } from './MonthPicker'
 import { DateRangePicker } from './DatePicker'
 import { useFinance } from '@/context/FinanceContext'
 import { monthStartEnd } from '@/utils/format'
-import type { CategoryId, Filters, Recurrence, TxType } from '@/types'
+import type { CategoryId, Filters, Recurrence, StatusFilter, TxType } from '@/types'
 import { cn } from '@/utils/cn'
 
 export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (f: Partial<Filters>) => void }) {
@@ -59,6 +59,21 @@ export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (
             { value: 'monthly', label: 'Fixas' },
             { value: 'installment', label: 'Parceladas' },
             { value: 'none', label: 'Únicas' },
+          ]}
+        />
+      </div>
+
+      <div className="w-full sm:w-40">
+        <Select
+          value={filters.status}
+          onChange={(v) => onChange({ status: v as StatusFilter })}
+          aria-label="Status de pagamento"
+          options={[
+            { value: 'all', label: 'Todos status' },
+            { value: 'pending', label: 'Pendentes' },
+            { value: 'overdue', label: 'Atrasados' },
+            { value: 'future', label: 'Agendados' },
+            { value: 'paid', label: 'Pagos / Receb.' },
           ]}
         />
       </div>

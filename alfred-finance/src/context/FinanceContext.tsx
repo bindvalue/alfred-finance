@@ -1,11 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { CategoryMeta, Filters, OpenFinanceState, Profile, ReserveEntry, Theme, Transaction, TxType, WishSimulation } from '@/types'
+import type {
+  CategoryMeta, Filters, OpenFinanceState, Profile, ReserveEntry,
+  Theme, Transaction, TxStatus, TxType, WishSimulation,
+} from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { filterTransactions } from '@/services/financeEngine'
 import type { FinanceData, FinanceRepository } from '@/services/repositories/types'
 import { Splash } from '@/context/AuthContext'
-import { currentMonth, uid } from '@/utils/format'
+import { currentMonth, todayISO, uid } from '@/utils/format'
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+const signedImpact = (t: Pick<Transaction, 'type' | 'amount' | 'status'>) =>
+  t.status === 'paid' ? (t.type === 'income' ? t.amount : -t.amount) : 0
+
+export interface SettlePatch {
+  id: string
+  status: TxStatus
+  paidAt?: string
+  amount?: number
+}
 
 interface FinanceContextValue {
   profile: Profile
@@ -15,6 +29,7 @@ interface FinanceContextValue {
   addTransaction: (t: Omit<Transaction, 'id' | 'source'>) => void
   addTransactions: (list: Omit<Transaction, 'id' | 'source'>[]) => void
   updateTransaction: (t: Transaction) => void
+  settleTransactions: (items: SettlePatch[]) => void
   removeTransaction: (id: string) => void
   removeTransactionGroup: (groupId: string) => void
   importTransactions: (t: Transaction[]) => void
@@ -50,6 +65,7 @@ const DEFAULT_FILTERS: Filters = {
   category: 'all',
   type: 'all',
   recurrence: 'all',
+  status: 'all',
   search: '',
 }
 
@@ -100,27 +116,130 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       transactions: data.transactions,
       filtered: filterTransactions(data.transactions, filters),
       addTransaction: (t) => {
-        const tx: Transaction = { ...t, id: uid(), source: 'manual' }
-        setData((d) => d && { ...d, transactions: [...d.transactions, tx] })
-        persist(repo.upsertTransactions([tx]))
+        const today = todayISO()
+        const tx: Transaction = {
+          ...t,
+          id: uid(),
+          source: 'manual',
+          paidAt: t.status === 'paid' ? (t.paidAt ?? today) : undefined,
+        }
+        const delta = round2(signedImpact(tx))
+        const nextProfile = delta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + delta) }
+          : data.profile
+        setData((d) => d && { ...d, profile: nextProfile, transactions: [...d.transactions, tx] })
+        persist(
+          delta !== 0
+            ? Promise.all([repo.upsertTransactions([tx]), repo.saveProfile(nextProfile)])
+            : repo.upsertTransactions([tx]),
+        )
       },
       addTransactions: (list) => {
         if (!list.length) return
-        const created = list.map<Transaction>((t) => ({ ...t, id: uid(), source: 'manual' }))
-        setData((d) => d && { ...d, transactions: [...d.transactions, ...created] })
-        persist(repo.upsertTransactions(created))
+        const today = todayISO()
+        const created = list.map<Transaction>((t) => ({
+          ...t,
+          id: uid(),
+          source: 'manual',
+          paidAt: t.status === 'paid' ? (t.paidAt ?? today) : undefined,
+        }))
+        const delta = round2(created.reduce((acc, tx) => acc + signedImpact(tx), 0))
+        const nextProfile = delta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + delta) }
+          : data.profile
+        setData((d) => d && { ...d, profile: nextProfile, transactions: [...d.transactions, ...created] })
+        persist(
+          delta !== 0
+            ? Promise.all([repo.upsertTransactions(created), repo.saveProfile(nextProfile)])
+            : repo.upsertTransactions(created),
+        )
       },
       updateTransaction: (t) => {
-        setData((d) => d && { ...d, transactions: d.transactions.map((x) => (x.id === t.id ? t : x)) })
-        persist(repo.upsertTransactions([t]))
+        const prev = data.transactions.find((x) => x.id === t.id)
+        const today = todayISO()
+        const next: Transaction = {
+          ...t,
+          paidAt: t.status === 'paid' ? (t.paidAt ?? prev?.paidAt ?? today) : undefined,
+        }
+        const delta = round2(signedImpact(next) - (prev ? signedImpact(prev) : 0))
+        const nextProfile = delta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + delta) }
+          : data.profile
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          transactions: d.transactions.map((x) => (x.id === next.id ? next : x)),
+        })
+        persist(
+          delta !== 0
+            ? Promise.all([repo.upsertTransactions([next]), repo.saveProfile(nextProfile)])
+            : repo.upsertTransactions([next]),
+        )
+      },
+      settleTransactions: (items) => {
+        if (!items.length) return
+        const today = todayISO()
+        const patchMap = new Map(items.map((i) => [i.id, i]))
+        const updated: Transaction[] = []
+        let delta = 0
+        const nextTxs = data.transactions.map((tx) => {
+          const patch = patchMap.get(tx.id)
+          if (!patch) return tx
+          const next: Transaction = {
+            ...tx,
+            status: patch.status,
+            amount: patch.amount !== undefined ? patch.amount : tx.amount,
+            paidAt: patch.status === 'paid' ? (patch.paidAt ?? tx.paidAt ?? today) : undefined,
+          }
+          delta += signedImpact(next) - signedImpact(tx)
+          updated.push(next)
+          return next
+        })
+        if (!updated.length) return
+        const roundedDelta = round2(delta)
+        const nextProfile = roundedDelta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + roundedDelta) }
+          : data.profile
+        setData((d) => d && { ...d, profile: nextProfile, transactions: nextTxs })
+        persist(
+          roundedDelta !== 0
+            ? Promise.all([repo.upsertTransactions(updated), repo.saveProfile(nextProfile)])
+            : repo.upsertTransactions(updated),
+        )
       },
       removeTransaction: (id) => {
-        setData((d) => d && { ...d, transactions: d.transactions.filter((x) => x.id !== id) })
-        persist(repo.deleteTransaction(id))
+        const prev = data.transactions.find((x) => x.id === id)
+        const delta = prev ? round2(-signedImpact(prev)) : 0
+        const nextProfile = delta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + delta) }
+          : data.profile
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          transactions: d.transactions.filter((x) => x.id !== id),
+        })
+        persist(
+          delta !== 0
+            ? Promise.all([repo.deleteTransaction(id), repo.saveProfile(nextProfile)])
+            : repo.deleteTransaction(id),
+        )
       },
       removeTransactionGroup: (groupId) => {
-        setData((d) => d && { ...d, transactions: d.transactions.filter((x) => x.installmentGroupId !== groupId) })
-        persist(repo.deleteTransactionGroup(groupId))
+        const removed = data.transactions.filter((x) => x.installmentGroupId === groupId)
+        const delta = round2(removed.reduce((acc, t) => acc - signedImpact(t), 0))
+        const nextProfile = delta !== 0
+          ? { ...data.profile, currentBalance: round2(data.profile.currentBalance + delta) }
+          : data.profile
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          transactions: d.transactions.filter((x) => x.installmentGroupId !== groupId),
+        })
+        persist(
+          delta !== 0
+            ? Promise.all([repo.deleteTransactionGroup(groupId), repo.saveProfile(nextProfile)])
+            : repo.deleteTransactionGroup(groupId),
+        )
       },
       importTransactions: (t) => {
         setData((d) => d && { ...d, transactions: [...d.transactions, ...t] })
