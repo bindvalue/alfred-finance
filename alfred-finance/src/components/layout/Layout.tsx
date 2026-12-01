@@ -45,16 +45,16 @@ export function Sidebar({ active, onNavigate }: { active: ModuleId; onNavigate: 
     <aside
       className={cn(
         'hidden shrink-0 flex-col border-r border-line bg-surface/80 backdrop-blur-xl transition-[width,padding] duration-300 ease-apple lg:sticky lg:top-0 lg:flex lg:h-screen lg:self-start',
-        collapsed ? 'w-[82px] px-2.5 py-4' : 'w-64 p-4',
+        collapsed ? 'w-[82px] px-2.5 py-4' : 'w-[272px] p-4',
       )}
     >
-      <div className={cn('mb-7 flex items-center pt-1', collapsed ? 'flex-col gap-3' : 'justify-between gap-2 px-1')}>
-        <div className="flex min-w-0 items-center gap-3">
+      <div className={cn('mb-7 flex items-center pt-1', collapsed ? 'flex-col gap-3' : 'justify-between gap-1.5 px-0.5')}>
+        <div className="flex min-w-0 items-center gap-2.5">
           <AlfredLogo size="sm" replayOnClick />
           <div
             className={cn(
               'overflow-hidden whitespace-nowrap transition-all duration-300 ease-apple',
-              collapsed ? 'max-w-0 opacity-0' : 'max-w-[150px] opacity-100',
+              collapsed ? 'max-w-0 opacity-0' : 'max-w-[170px] opacity-100',
             )}
           >
             <div className="font-display text-lg leading-none">Alfred</div>
