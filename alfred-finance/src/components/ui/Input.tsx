@@ -27,14 +27,24 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 export function Input({ label, hint, money, suffix, className, ...rest }: InputProps) {
   return (
     <Field label={label} hint={hint}>
-      <div className="relative">
-        {money && <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">R$</span>}
+      <div
+        className={cn(
+          'flex h-10 w-full items-center gap-2 rounded-xl border border-line bg-elevated px-3 transition',
+          'hover:border-muted/50 focus-within:border-gold/60 focus-within:ring-2 focus-within:ring-gold/60',
+        )}
+      >
+        {money && <span className="shrink-0 select-none text-sm text-muted">R$</span>}
         <input
-          className={cn(fieldClass, money && 'pl-9 money text-right', suffix && 'pr-9', className)}
+          className={cn(
+            'min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/70 outline-none focus-visible:ring-0',
+            (money || rest.type === 'number') && 'money',
+            money && 'text-right',
+            className,
+          )}
           {...(money ? { type: 'number', step: '0.01', min: 0, inputMode: 'decimal' as const } : {})}
           {...rest}
         />
-        {suffix && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">{suffix}</span>}
+        {suffix && <span className="shrink-0 select-none whitespace-nowrap text-xs text-muted">{suffix}</span>}
       </div>
     </Field>
   )
