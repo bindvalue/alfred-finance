@@ -292,3 +292,306 @@ export function simulateWish(input: WishInput, txs: Transaction[], profile: Prof
     verdict, reasons, alternatives,
   }
 }
+
+/* ---------- Reservas & Pé de Meia ---------- */
+export interface FixedCostItem {
+  id: string
+  name: string
+  amount: number
+  category: CategoryId
+  origin: 'profile' | 'transaction'
+}
+
+export interface FixedOutflowsAnalysis {
+  fixedItems: FixedCostItem[]
+  fixedMonthlyTotal: number
+  activeInstallments: number
+  variableAvg: number
+  totalMonthlyOutflow: number
+  effectiveIncome: number
+}
+
+export function analyzeFixedOutflows(txs: Transaction[], profile: Profile): FixedOutflowsAnalysis {
+  const cm = currentMonth()
+  const monthlyExpenses = txs.filter((t) => t.type === 'expense' && t.recurrence === 'monthly')
+  const inCur = monthlyExpenses.filter((t) => monthOf(t.date) === cm)
+  const latestMonth = monthlyExpenses.reduce((max, t) => (monthOf(t.date) > max ? monthOf(t.date) : max), '')
+  const txFixed = inCur.length ? inCur : monthlyExpenses.filter((t) => monthOf(t.date) === latestMonth)
+
+  const byName = new Map<string, FixedCostItem>()
+  profile.fixedExpenses.forEach((f) => {
+    const key = f.name.trim().toLowerCase()
+    if (!key) return
+    byName.set(key, { id: f.id, name: f.name, amount: f.amount, category: f.category, origin: 'profile' })
+  })
+  txFixed.forEach((t) => {
+    const key = t.description.trim().toLowerCase()
+    if (!key) return
+    byName.set(key, { id: t.id, name: t.description, amount: t.amount, category: t.category, origin: 'transaction' })
+  })
+
+  const fixedItems = [...byName.values()].sort((a, b) => b.amount - a.amount)
+  const fixedMonthlyTotal = sum(fixedItems.map((i) => i.amount))
+
+  const curInstallments = sum(
+    txs.filter((t) => t.type === 'expense' && t.recurrence === 'installment' && monthOf(t.date) === cm).map((t) => t.amount),
+  )
+  const activeInstallments = curInstallments > 0 ? curInstallments : installmentsIn(txs, addMonths(cm, 1))
+  const variableAvg = variableAverage(txs, profile, cm)
+  const totalMonthlyOutflow = fixedMonthlyTotal + activeInstallments + variableAvg
+
+  const curIncome = sum(txs.filter((t) => t.type === 'income' && monthOf(t.date) === cm).map((t) => t.amount))
+  const effectiveIncome = profile.monthlyIncome > 0 ? profile.monthlyIncome : curIncome
+
+  return { fixedItems, fixedMonthlyTotal, activeInstallments, variableAvg, totalMonthlyOutflow, effectiveIncome }
+}
+
+export type ReserveBasis = 'fixed' | 'fixed_installments' | 'full'
+
+export interface ReserveOptions {
+  basis: ReserveBasis
+  targetMonths: number
+  monthlyYieldPct: number
+  customGoal?: number
+  customCurrent?: number
+}
+
+export interface ReservePace {
+  id: 'conservative' | 'safe' | 'accelerated'
+  label: string
+  description: string
+  monthlyDeposit: number
+  marginLeft: number
+  monthsToGoal: number | null
+  targetMonthLabel: string | null
+  recommended?: boolean
+}
+
+export interface ReserveProjectionPoint {
+  month: string
+  label: string
+  safeBalance: number
+  targetBalance: number
+  goal: number
+}
+
+export interface ReserveInsight {
+  id: string
+  level: 'positive' | 'info' | 'warning' | 'critical'
+  title: string
+  message: string
+}
+
+export interface ReserveAnalysis {
+  outflows: FixedOutflowsAnalysis
+  monthlyBaseCost: number
+  goal: number
+  current: number
+  remaining: number
+  progressPct: number
+  monthsCovered: number
+  freeCashflow: number
+  safeDeposit: number
+  safeMargin: number
+  requiredMonthlyForTarget: number
+  verdict: 'safe' | 'tight' | 'unrealistic'
+  paces: ReservePace[]
+  projection: ReserveProjectionPoint[]
+  insights: ReserveInsight[]
+}
+
+function monthsToReachGoal(current: number, goal: number, monthlyDeposit: number, rate: number): number | null {
+  if (goal <= current) return 0
+  if (monthlyDeposit <= 0 && (current <= 0 || rate <= 0)) return null
+  let bal = current
+  for (let m = 1; m <= 120; m++) {
+    bal = bal * (1 + rate) + monthlyDeposit
+    if (bal >= goal) return m
+  }
+  return null
+}
+
+export function analyzeReserve(txs: Transaction[], profile: Profile, opts: ReserveOptions): ReserveAnalysis {
+  const outflows = analyzeFixedOutflows(txs, profile)
+  const monthlyBaseCost =
+    opts.basis === 'fixed'
+      ? outflows.fixedMonthlyTotal
+      : opts.basis === 'fixed_installments'
+        ? outflows.fixedMonthlyTotal + outflows.activeInstallments
+        : outflows.totalMonthlyOutflow
+
+  const goal = Math.max(opts.customGoal ?? profile.reserveGoal, 0)
+  const current = Math.max(opts.customCurrent ?? profile.reserveCurrent, 0)
+  const remaining = Math.max(goal - current, 0)
+  const progressPct = goal > 0 ? Math.min((current / goal) * 100, 100) : 0
+  const monthsCovered = monthlyBaseCost > 0 ? current / monthlyBaseCost : 0
+
+  const freeCashflow = Math.max(outflows.effectiveIncome - outflows.totalMonthlyOutflow, 0)
+  const rate = Math.max(opts.monthlyYieldPct, 0) / 100
+  const cm = currentMonth()
+
+  const buildPace = (
+    id: ReservePace['id'],
+    label: string,
+    description: string,
+    ratio: number,
+    recommended = false,
+  ): ReservePace => {
+    const monthlyDeposit = Math.round(freeCashflow * ratio)
+    const monthsToGoal = monthsToReachGoal(current, goal, monthlyDeposit, rate)
+    return {
+      id,
+      label,
+      description,
+      monthlyDeposit,
+      marginLeft: Math.max(freeCashflow - monthlyDeposit, 0),
+      monthsToGoal,
+      targetMonthLabel: monthsToGoal === null ? null : monthLabel(addMonths(cm, monthsToGoal), true),
+      recommended,
+    }
+  }
+
+  const paces: ReservePace[] = [
+    buildPace('conservative', 'Conservador', 'Guarda 50% da sobra e preserva metade livre.', 0.5),
+    buildPace('safe', 'Seguro · Recomendado', 'Guarda 70% da sobra mantendo 30% de colchão.', 0.7, true),
+    buildPace('accelerated', 'Acelerado', 'Guarda 90% da sobra para bater a meta rápido.', 0.9),
+  ]
+
+  const safePace = paces[1]
+  const safeDeposit = safePace.monthlyDeposit
+  const safeMargin = safePace.marginLeft
+
+  const n = Math.max(1, Math.round(opts.targetMonths))
+  const fvCurrent = current * Math.pow(1 + rate, n)
+  const gap = Math.max(goal - fvCurrent, 0)
+  const requiredMonthlyForTarget =
+    gap === 0 ? 0 : rate === 0 ? gap / n : (gap * rate) / (Math.pow(1 + rate, n) - 1)
+
+  const verdict: ReserveAnalysis['verdict'] =
+    remaining === 0 || requiredMonthlyForTarget <= safeDeposit
+      ? 'safe'
+      : requiredMonthlyForTarget <= freeCashflow
+        ? 'tight'
+        : 'unrealistic'
+
+  // Série para gráfico: mostra entre 12 e 24 meses ou até bater a meta no ritmo seguro (limite 36)
+  const horizon = Math.min(
+    36,
+    Math.max(12, n, safePace.monthsToGoal ? Math.min(safePace.monthsToGoal + 1, 36) : 18),
+  )
+  let safeBal = current
+  let targetBal = current
+  const projection: ReserveProjectionPoint[] = [
+    { month: cm, label: 'Hoje', safeBalance: Math.round(safeBal), targetBalance: Math.round(targetBal), goal },
+  ]
+  for (let i = 1; i <= horizon; i++) {
+    safeBal = safeBal * (1 + rate) + safeDeposit
+    targetBal = targetBal * (1 + rate) + requiredMonthlyForTarget
+    const m = addMonths(cm, i)
+    projection.push({
+      month: m,
+      label: monthLabel(m),
+      safeBalance: Math.round(safeBal),
+      targetBalance: Math.round(targetBal),
+      goal,
+    })
+  }
+
+  // Insights objetivos baseados nas saídas fixas e sobra real
+  const insights: ReserveInsight[] = []
+  const fixedShare = outflows.effectiveIncome > 0 ? (outflows.fixedMonthlyTotal / outflows.effectiveIncome) * 100 : 0
+
+  if (monthlyBaseCost > 0) {
+    const coverStr = monthsCovered.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    insights.push({
+      id: 'coverage',
+      level: monthsCovered >= 6 ? 'positive' : monthsCovered >= 3 ? 'info' : 'warning',
+      title: `Você cobre ${coverStr} meses da base escolhida`,
+      message:
+        monthsCovered >= 6
+          ? `Sua reserva de ${formatBRL(current)} já garante pelo menos 6 meses de tranquilidade (${formatBRL(monthlyBaseCost)}/mês).`
+          : `Com ${formatBRL(monthlyBaseCost)}/mês nessa base, a referência ideal de 6 meses equivale a ${formatBRL(monthlyBaseCost * 6)}.`,
+    })
+  }
+
+  if (freeCashflow <= 0) {
+    insights.push({
+      id: 'no-cashflow',
+      level: 'critical',
+      title: 'Sem sobra livre para novos aportes',
+      message: 'Suas saídas mensais (fixas + parcelas + variáveis) estão consumindo toda a renda. Reduza gastos variáveis ou revise o Perfil antes de assumir aportes.',
+    })
+  } else {
+    insights.push({
+      id: 'safe-pace',
+      level: 'positive',
+      title: `Aporte seguro recomendado: ${formatBRL(safeDeposit)}/mês`,
+      message:
+        safePace.monthsToGoal === 0
+          ? `Sua meta já foi atingida. Com ${formatBRL(safeMargin)}/mês de folga, você pode investir o excedente.`
+          : `Guardando 70% da sua sobra livre, você ainda preserva ${formatBRL(safeMargin)}/mês para imprevistos${safePace.targetMonthLabel ? ` e atinge a meta em ${safePace.targetMonthLabel}` : ''}.`,
+    })
+  }
+
+  if (remaining > 0) {
+    if (verdict === 'unrealistic') {
+      insights.push({
+        id: 'target-check',
+        level: 'warning',
+        title: `Prazo de ${n} meses exige além da sobra atual`,
+        message: `Para chegar em ${formatBRL(goal)} em ${n} meses seriam necessários ${formatBRL(requiredMonthlyForTarget)}/mês, acima da sua sobra livre de ${formatBRL(freeCashflow)}/mês. Considere ampliar o prazo.`,
+      })
+    } else if (verdict === 'tight') {
+      insights.push({
+        id: 'target-check',
+        level: 'info',
+        title: `Prazo de ${n} meses é possível, porém apertado`,
+        message: `Exige ${formatBRL(requiredMonthlyForTarget)}/mês e deixa apenas ${formatBRL(Math.max(freeCashflow - requiredMonthlyForTarget, 0))}/mês de folga para imprevistos.`,
+      })
+    } else {
+      insights.push({
+        id: 'target-check',
+        level: 'positive',
+        title: `Meta em ${n} meses cabe com segurança`,
+        message: `Apenas ${formatBRL(requiredMonthlyForTarget)}/mês já bastam para bater a meta no prazo desejado sem comprometer sua margem.`,
+      })
+    }
+  }
+
+  if (fixedShare > 60) {
+    insights.push({
+      id: 'heavy-fixed',
+      level: 'warning',
+      title: 'Saídas fixas acima de 60% da renda',
+      message: `Suas contas fixas comprometem ${formatPct(fixedShare)} da renda. Manter o foco na reserva é ainda mais importante para evitar apertos.`,
+    })
+  } else if (opts.monthlyYieldPct > 0 && remaining > 0) {
+    const noYieldMonths = monthsToReachGoal(current, goal, safeDeposit, 0)
+    if (noYieldMonths && safePace.monthsToGoal && noYieldMonths > safePace.monthsToGoal) {
+      insights.push({
+        id: 'yield-boost',
+        level: 'info',
+        title: 'Rendimento acelera sua meta',
+        message: `Com ${opts.monthlyYieldPct.toLocaleString('pt-BR')}% a.m., você alcança a meta ${noYieldMonths - safePace.monthsToGoal} ${noYieldMonths - safePace.monthsToGoal === 1 ? 'mês' : 'meses'} antes do que deixando parado sem rendimento.`,
+      })
+    }
+  }
+
+  return {
+    outflows,
+    monthlyBaseCost,
+    goal,
+    current,
+    remaining,
+    progressPct,
+    monthsCovered,
+    freeCashflow,
+    safeDeposit,
+    safeMargin,
+    requiredMonthlyForTarget,
+    verdict,
+    paces,
+    projection,
+    insights,
+  }
+}

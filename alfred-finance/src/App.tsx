@@ -5,6 +5,7 @@ import { Container, MobileNav, Sidebar, SyncBanner, type ModuleId } from '@/comp
 import { PageTransition } from '@/components/layout/PageTransition'
 import { Overview } from '@/modules/overview/Overview'
 import { Transactions } from '@/modules/transactions/Transactions'
+import { Reserves } from '@/modules/reserves/Reserves'
 import { ProfileModule } from '@/modules/profile/ProfileModule'
 import { Advisor } from '@/modules/advisor/Advisor'
 import { WishSimulator } from '@/modules/wish-simulator/WishSimulator'
@@ -26,6 +27,7 @@ function Shell() {
             <>
               {k === 'overview' && <Overview />}
               {k === 'transactions' && <Transactions />}
+              {k === 'reserves' && <Reserves />}
               {k === 'profile' && <ProfileModule />}
               {k === 'advisor' && <Advisor />}
               {k === 'wish' && <WishSimulator />}

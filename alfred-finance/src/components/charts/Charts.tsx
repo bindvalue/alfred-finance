@@ -1,6 +1,6 @@
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, Pie, PieChart,
-  ResponsiveContainer, Tooltip, XAxis, YAxis, ComposedChart,
+  ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, ComposedChart,
 } from 'recharts'
 import { formatBRL, formatBRLCompact, monthLabel } from '@/utils/format'
 import { categoryMeta } from '@/data/categories'
@@ -109,6 +109,31 @@ export function ProjectionChart({ data }: { data: ProjectionPoint[] }) {
         <Bar dataKey="income" name="Receita" fill={POS} radius={[6, 6, 0, 0]} maxBarSize={20} />
         <Bar dataKey="expense" name="Despesa" fill={NEG} radius={[6, 6, 0, 0]} maxBarSize={20} />
         <Line dataKey="balance" name="Saldo projetado" stroke={GOLD} strokeWidth={2.5} dot={{ r: 3 }} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function ReserveChart({ data, goal }: { data: { label: string; safeBalance: number; targetBalance: number }[]; goal: number }) {
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ComposedChart data={data}>
+        <defs>
+          <linearGradient id="reserveGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GOLD} stopOpacity={0.35} />
+            <stop offset="100%" stopColor={GOLD} stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid vertical={false} stroke="rgb(var(--line))" strokeDasharray="3 3" />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis {...axis} tickFormatter={formatBRLCompact} width={64} />
+        <Tooltip content={<MoneyTooltip />} />
+        <Legend wrapperStyle={{ fontSize: 12 }} />
+        {goal > 0 && (
+          <ReferenceLine y={goal} stroke={GOLD} strokeDasharray="4 4" strokeOpacity={0.7} />
+        )}
+        <Area dataKey="safeBalance" name="Ritmo seguro" stroke={GOLD} strokeWidth={2.5} fill="url(#reserveGrad)" />
+        <Line dataKey="targetBalance" name="Prazo desejado" stroke={POS} strokeWidth={2} strokeDasharray="5 4" dot={false} />
       </ComposedChart>
     </ResponsiveContainer>
   )

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronUp, Gem, Instagram, Landmark, LayoutDashboard, LayoutGrid, ListOrdered,
-  LogOut, Minimize2, Moon, PanelLeftClose, PanelLeftOpen, Phone, Sparkles, Sun, UserRound,
+  LogOut, Minimize2, Moon, PanelLeftClose, PanelLeftOpen, Phone, PiggyBank, Sparkles, Sun, UserRound,
   type LucideIcon,
 } from 'lucide-react'
 import { AlfredLogo } from '@/components/ui/AlfredLogo'
@@ -22,18 +22,19 @@ export function SyncBanner() {
   )
 }
 
-export type ModuleId = 'overview' | 'transactions' | 'profile' | 'advisor' | 'wish' | 'open-finance'
+export type ModuleId = 'overview' | 'transactions' | 'reserves' | 'profile' | 'advisor' | 'wish' | 'open-finance'
 
 export const NAV: { id: ModuleId; label: string; short: string; icon: LucideIcon }[] = [
   { id: 'overview', label: 'Visão geral', short: 'Início', icon: LayoutDashboard },
   { id: 'transactions', label: 'Lançamentos', short: 'Gastos', icon: ListOrdered },
+  { id: 'reserves', label: 'Reservas', short: 'Reserva', icon: PiggyBank },
   { id: 'profile', label: 'Perfil financeiro', short: 'Perfil', icon: UserRound },
   { id: 'advisor', label: 'Agente Alfred', short: 'Alfred', icon: Sparkles },
   { id: 'wish', label: 'Novo brinquedo', short: 'Simular', icon: Gem },
   { id: 'open-finance', label: 'Open Finance', short: 'Bancos', icon: Landmark },
 ]
 
-const DOCK_IDS: ModuleId[] = ['overview', 'transactions', 'advisor', 'wish', 'profile']
+const DOCK_IDS: ModuleId[] = ['overview', 'transactions', 'reserves', 'advisor', 'wish']
 const DOCK_ITEMS = DOCK_IDS.map((id) => NAV.find((n) => n.id === id)!)
 
 export function Sidebar({ active, onNavigate }: { active: ModuleId; onNavigate: (m: ModuleId) => void }) {
@@ -299,16 +300,16 @@ export function MobileNav({ active, onNavigate }: { active: ModuleId; onNavigate
                 aria-expanded={expanded}
                 className={cn(
                   'relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 transition-all duration-300 ease-apple',
-                  expanded || active === 'open-finance' ? 'bg-gold/15 text-gold' : 'text-muted hover:text-ink',
+                  expanded || active === 'profile' || active === 'open-finance' ? 'bg-gold/15 text-gold' : 'text-muted hover:text-ink',
                 )}
               >
                 {expanded ? (
                   <ChevronUp size={20} className="rotate-180 transition-transform duration-300 ease-apple" />
                 ) : (
-                  <LayoutGrid size={20} strokeWidth={active === 'open-finance' ? 2.2 : 1.8} />
+                  <LayoutGrid size={20} strokeWidth={active === 'profile' || active === 'open-finance' ? 2.2 : 1.8} />
                 )}
                 <span className="text-[10px] font-medium leading-none">Menu</span>
-                <span className={cn('mt-0.5 h-1 w-1 rounded-full bg-gold transition-all duration-300', active === 'open-finance' ? 'opacity-100 scale-100' : 'opacity-0 scale-0')} />
+                <span className={cn('mt-0.5 h-1 w-1 rounded-full bg-gold transition-all duration-300', active === 'profile' || active === 'open-finance' ? 'opacity-100 scale-100' : 'opacity-0 scale-0')} />
               </button>
             </nav>
           )}
