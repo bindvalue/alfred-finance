@@ -4,6 +4,7 @@
 
 /* Tokens Alfred: grafite/carvão + âmbar suave. Valores em "R G B". */
 :root {
+  color-scheme: light;
   --bg: 244 243 240;
   --surface: 255 255 255;
   --elevated: 250 249 246;
@@ -14,8 +15,10 @@
   --pos: 38 130 80;
   --neg: 192 56 52;
   --warn: 190 120 20;
+  --scroll-thumb: 168 164 156;
 }
 .dark {
+  color-scheme: dark;
   --bg: 18 18 20;
   --surface: 28 28 31;
   --elevated: 38 38 42;
@@ -26,16 +29,54 @@
   --pos: 80 200 130;
   --neg: 236 100 96;
   --warn: 232 170 70;
+  --scroll-thumb: 126 126 138;
 }
 
 @layer base {
-  html { color-scheme: light dark; overflow-x: clip; }
+  html { overflow-x: clip; }
   body { @apply bg-bg text-ink font-sans antialiased; overflow-x: clip; }
   * { @apply border-line; }
   :focus-visible { @apply outline-none ring-2 ring-gold/60; }
   input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
   input[type='number']::-webkit-inner-spin-button,
   input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  /* Scrollbar customizada estilo Apple / macOS adaptada ao tema claro e escuro */
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--scroll-thumb) / 0.38);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--scroll-thumb) / 0.62);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--scroll-thumb) / 0.85);
+  }
+  *::-webkit-scrollbar-thumb:active {
+    background-color: rgb(var(--gold) / 0.78);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgb(var(--scroll-thumb) / 0.45) transparent;
+    }
+  }
 }
 
 @layer components {
@@ -90,4 +131,25 @@
 
 @layer utilities {
   .money { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+  .alfred-scroll {
+    scrollbar-gutter: stable;
+  }
+  .alfred-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .alfred-scroll::-webkit-scrollbar-thumb {
+    border: 1.5px solid transparent;
+    background-color: rgb(var(--scroll-thumb) / 0.25);
+  }
+  .alfred-scroll:hover::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--scroll-thumb) / 0.58);
+  }
+  .alfred-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--scroll-thumb) / 0.85);
+  }
+  .alfred-scroll::-webkit-scrollbar-thumb:active {
+    background-color: rgb(var(--gold) / 0.78);
+  }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { ScrollArea } from './ScrollArea'
 
 /** Sheet: sobe de baixo no mobile, modal centralizado no desktop. Animação de entrada e saída. */
 export function Modal({ open, onClose, title, children, footer }: {
@@ -33,7 +34,7 @@ export function Modal({ open, onClose, title, children, footer }: {
             <X size={18} />
           </button>
         </header>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <ScrollArea thin className="flex-1 px-5 py-4">{children}</ScrollArea>
         {footer && <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
       </div>
     </div>
