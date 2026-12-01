@@ -67,27 +67,50 @@ export interface Filters {
 export type Theme = 'dark' | 'light'
 
 /* ---------- Simulador ---------- */
+export type WishKind = 'car' | 'moto' | 'equipment' | 'home' | 'other'
+export type WishPaymentMode = 'cash' | 'installment' | 'financed'
+
 export interface WishInput {
   label: string
-  kind: 'car' | 'moto' | 'equipment' | 'other'
+  kind: WishKind
+  paymentMode?: WishPaymentMode
   price: number
+  cashDiscountPct?: number // desconto % quando pago à vista
+  oneTimeExtras?: number // frete, instalação, documentação, imprevistos
   downPayment: number
   installments: number
   monthlyInterestPct: number // 0 = sem juros
   insuranceMonthly: number
   maintenanceMonthly: number
-  taxesYearly: number // IPVA/documentação estimados por ano
+  taxesYearly: number // IPVA/documentação ou anuidade estimada por ano
   startMonth: string // YYYY-MM
 }
 
 export type Verdict = 'go' | 'caution' | 'no'
 
 export interface WishResult {
+  paymentMode: WishPaymentMode
+  effectivePrice: number
+  cashDiscountAmount: number
+  upfrontNeeded: number
+  effectiveInstallments: number
   financedAmount: number
   installmentValue: number
   totalPaid: number
   totalInterest: number
-  monthlyImpact: number // parcela + seguro + manutenção + impostos/12
+  ongoingMonthlyCost: number
+  monthlyImpact: number // parcela (durante o prazo) + recorrentes
+  effectiveAnnualRatePct: number
+  payoffMonthLabel: string | null
+  projectedCashAtStart: number
+  reserveUsed: number
+  reserveUsedPct: number
+  reserveAfterUpfront: number
+  upfrontShortfall: number
+  monthsToBuyCash: number | null
+  safeMonthlySaving: number
+  incomeUsed: number
+  baselineMonthly: number
   commitmentBefore: number // % renda
   commitmentAfter: number
   leftoverBefore: number
@@ -100,11 +123,17 @@ export interface WishResult {
 export interface WishAlternative {
   title: string
   description: string
+  paymentMode: WishPaymentMode
   installments: number
   downPayment: number
+  upfrontNeeded: number
+  installmentValue: number
+  totalPaid: number
+  savingsVsCurrent: number
   monthlyImpact: number
   commitmentAfter: number
   verdict: Verdict
+  patch: Partial<WishInput>
 }
 
 export type WishStatus = 'planning' | 'approved' | 'acquired' | 'archived'

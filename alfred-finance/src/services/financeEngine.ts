@@ -1,6 +1,6 @@
 import type {
   Advice, CategoryId, Filters, Profile, ProjectionPoint, Transaction, Verdict,
-  WishAlternative, WishInput, WishResult,
+  WishAlternative, WishInput, WishPaymentMode, WishResult,
 } from '@/types'
 import { addMonths, currentMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf } from '@/utils/format'
 
@@ -231,66 +231,444 @@ export function installmentPayment(financed: number, n: number, ratePct: number)
   return i === 0 ? financed / n : (financed * i) / (1 - Math.pow(1 + i, -n))
 }
 
-function monthlyBase(input: WishInput, down: number, n: number) {
-  const financed = Math.max(input.price - down, 0)
-  const pmt = installmentPayment(financed, n, input.monthlyInterestPct)
-  const extras = input.insuranceMonthly + input.maintenanceMonthly + input.taxesYearly / 12
-  return { financed, pmt, impact: pmt + extras }
+export function inferPaymentMode(input: WishInput): WishPaymentMode {
+  if (input.paymentMode) return input.paymentMode
+  if (input.price > 0 && input.downPayment >= input.price) return 'cash'
+  if (input.installments <= 1 && input.monthlyInterestPct <= 0) return 'cash'
+  if (input.monthlyInterestPct > 0) return 'financed'
+  return 'installment'
 }
 
-function verdictFor(commitmentAfter: number, leftoverAfter: number): Verdict {
-  if (leftoverAfter < 0 || commitmentAfter > 85) return 'no'
-  if (commitmentAfter > 70 || leftoverAfter < 500) return 'caution'
+export function normalizeWishInput(raw: WishInput): Required<WishInput> {
+  const paymentMode = inferPaymentMode(raw)
+  const price = Math.max(Number(raw.price) || 0, 0)
+  return {
+    label: raw.label ?? '',
+    kind: raw.kind ?? 'equipment',
+    paymentMode,
+    price,
+    cashDiscountPct: Math.min(Math.max(Number(raw.cashDiscountPct) || 0, 0), 90),
+    oneTimeExtras: Math.max(Number(raw.oneTimeExtras) || 0, 0),
+    downPayment: Math.min(Math.max(Number(raw.downPayment) || 0, 0), price),
+    installments: Math.max(1, Math.round(Number(raw.installments) || 1)),
+    monthlyInterestPct: Math.max(Number(raw.monthlyInterestPct) || 0, 0),
+    insuranceMonthly: Math.max(Number(raw.insuranceMonthly) || 0, 0),
+    maintenanceMonthly: Math.max(Number(raw.maintenanceMonthly) || 0, 0),
+    taxesYearly: Math.max(Number(raw.taxesYearly) || 0, 0),
+    startMonth: raw.startMonth || addMonths(currentMonth(), 1),
+  }
+}
+
+interface CoreCalc {
+  paymentMode: WishPaymentMode
+  effectivePrice: number
+  cashDiscountAmount: number
+  upfrontNeeded: number
+  effectiveInstallments: number
+  financedAmount: number
+  installmentValue: number
+  totalPaid: number
+  totalInterest: number
+  ongoingMonthlyCost: number
+  monthlyImpact: number
+  effectiveAnnualRatePct: number
+}
+
+function evaluateCore(n: Required<WishInput>): CoreCalc {
+  const ongoingMonthlyCost = n.insuranceMonthly + n.maintenanceMonthly + n.taxesYearly / 12
+  if (n.paymentMode === 'cash') {
+    const cashDiscountAmount = n.price * (n.cashDiscountPct / 100)
+    const effectivePrice = Math.max(n.price - cashDiscountAmount, 0)
+    const upfrontNeeded = effectivePrice + n.oneTimeExtras
+    return {
+      paymentMode: 'cash',
+      effectivePrice,
+      cashDiscountAmount,
+      upfrontNeeded,
+      effectiveInstallments: 0,
+      financedAmount: 0,
+      installmentValue: 0,
+      totalPaid: upfrontNeeded,
+      totalInterest: 0,
+      ongoingMonthlyCost,
+      monthlyImpact: ongoingMonthlyCost,
+      effectiveAnnualRatePct: 0,
+    }
+  }
+
+  const effectiveInstallments = Math.max(1, Math.round(n.installments))
+  const down = Math.min(n.downPayment, n.price)
+  const financedAmount = Math.max(n.price - down, 0)
+  const upfrontNeeded = down + n.oneTimeExtras
+  const ratePct = n.paymentMode === 'financed' ? n.monthlyInterestPct : 0
+  const installmentValue = installmentPayment(financedAmount, effectiveInstallments, ratePct)
+  const totalInstallmentsPaid = installmentValue * effectiveInstallments
+  const totalInterest = Math.max(totalInstallmentsPaid - financedAmount, 0)
+
+  return {
+    paymentMode: n.paymentMode,
+    effectivePrice: n.price,
+    cashDiscountAmount: 0,
+    upfrontNeeded,
+    effectiveInstallments,
+    financedAmount,
+    installmentValue,
+    totalPaid: upfrontNeeded + totalInstallmentsPaid,
+    totalInterest,
+    ongoingMonthlyCost,
+    monthlyImpact: installmentValue + ongoingMonthlyCost,
+    effectiveAnnualRatePct: ratePct > 0 ? (Math.pow(1 + ratePct / 100, 12) - 1) * 100 : 0,
+  }
+}
+
+interface LiquidityState {
+  projectedCashAtStart: number
+  reserveUsed: number
+  reserveUsedPct: number
+  reserveAfterUpfront: number
+  upfrontShortfall: number
+}
+
+function evaluateLiquidity(
+  upfrontNeeded: number,
+  startMonth: string,
+  leftoverBefore: number,
+  profile: Profile,
+): LiquidityState {
+  const monthsUntilStart = Math.max(monthDiff(currentMonth(), startMonth), 0)
+  const accumulatedUntilStart = monthsUntilStart > 0 ? Math.max(leftoverBefore, 0) * monthsUntilStart : 0
+  const projectedCashAtStart = Math.max(profile.currentBalance + accumulatedUntilStart, 0)
+  const shortfallFromChecking = Math.max(upfrontNeeded - projectedCashAtStart, 0)
+  const reserveOnHand = Math.max(profile.reserveCurrent, 0)
+  const reserveUsed = Math.min(shortfallFromChecking, reserveOnHand)
+  const upfrontShortfall = Math.max(shortfallFromChecking - reserveOnHand, 0)
+  const reserveAfterUpfront = Math.max(reserveOnHand - reserveUsed, 0)
+  const reserveUsedPct =
+    reserveOnHand > 0
+      ? (reserveUsed / reserveOnHand) * 100
+      : shortfallFromChecking > 0
+        ? 100
+        : 0
+
+  return {
+    projectedCashAtStart,
+    reserveUsed,
+    reserveUsedPct,
+    reserveAfterUpfront,
+    upfrontShortfall,
+  }
+}
+
+function evaluateVerdict(
+  calc: CoreCalc,
+  liq: LiquidityState,
+  income: number,
+  commitmentAfter: number,
+  leftoverAfter: number,
+  safetyFloor: number,
+): Verdict {
+  if (liq.upfrontShortfall > 0.5) return 'no'
+  if (calc.monthlyImpact > 0 && leftoverAfter < 0) return 'no'
+  if (income > 0 && calc.monthlyImpact > 0 && commitmentAfter > 85) return 'no'
+  if (liq.reserveUsed > 0 && liq.reserveUsedPct >= 80) return 'no'
+
+  const minCushion = income > 0 ? Math.min(Math.max(income * 0.08, 300), 1000) : 300
+  if (calc.monthlyImpact > 0 && income > 0 && commitmentAfter > 70) return 'caution'
+  if (calc.monthlyImpact > 0 && leftoverAfter < minCushion) return 'caution'
+  if (liq.reserveUsed > 0 && (liq.reserveUsedPct > 40 || (safetyFloor > 0 && liq.reserveAfterUpfront < safetyFloor))) {
+    return 'caution'
+  }
+  if (calc.financedAmount > 0 && calc.totalInterest / calc.financedAmount > 0.35) return 'caution'
+  if (income <= 0 && calc.monthlyImpact > 0) return 'caution'
   return 'go'
 }
 
-export function simulateWish(input: WishInput, txs: Transaction[], profile: Profile): WishResult {
-  const base = baselineExpense(txs, profile, input.startMonth)
-  const income = profile.monthlyIncome
-  const leftoverBefore = income - base
-  const commitmentBefore = income > 0 ? (base / income) * 100 : 0
+export function simulateWish(rawInput: WishInput, txs: Transaction[], profile: Profile): WishResult {
+  const n = normalizeWishInput(rawInput)
+  const cm = currentMonth()
+  const outflows = analyzeFixedOutflows(txs, profile)
+  const income = outflows.effectiveIncome
+  const monthInstallments = n.startMonth === cm ? outflows.activeInstallments : installmentsIn(txs, n.startMonth)
+  const baseline = outflows.fixedMonthlyTotal + outflows.variableAvg + monthInstallments
+  const safetyFloor = outflows.fixedMonthlyTotal * 3
 
-  const calc = monthlyBase(input, input.downPayment, input.installments)
-  const leftoverAfter = leftoverBefore - calc.impact
-  const commitmentAfter = income > 0 ? ((base + calc.impact) / income) * 100 : 0
-  const totalPaid = input.downPayment + calc.pmt * input.installments
-  const verdict = verdictFor(commitmentAfter, leftoverAfter)
+  const leftoverBefore = income - baseline
+  const commitmentBefore = income > 0 ? (baseline / income) * 100 : 0
+
+  const calc = evaluateCore(n)
+  const leftoverAfter = leftoverBefore - calc.monthlyImpact
+  const commitmentAfter = income > 0 ? ((baseline + calc.monthlyImpact) / income) * 100 : 0
+  const liq = evaluateLiquidity(calc.upfrontNeeded, n.startMonth, leftoverBefore, profile)
+  const verdict = evaluateVerdict(calc, liq, income, commitmentAfter, leftoverAfter, safetyFloor)
+
+  const payoffMonthLabel =
+    calc.effectiveInstallments > 0
+      ? monthLabel(addMonths(n.startMonth, calc.effectiveInstallments - 1), true)
+      : null
+
+  const safeMonthlySaving = Math.round(Math.max(leftoverBefore, 0) * 0.7)
+  const cashTarget = n.price * (1 - n.cashDiscountPct / 100) + n.oneTimeExtras
+  const neededForCash = Math.max(cashTarget - Math.max(profile.currentBalance, 0), 0)
+  const monthsToBuyCash =
+    neededForCash <= 0 ? 0 : safeMonthlySaving > 0 ? Math.ceil(neededForCash / safeMonthlySaving) : null
 
   const reasons: string[] = []
-  reasons.push(`Impacto mensal de ${formatBRL(calc.impact)} (parcela ${formatBRL(calc.pmt)} + custos extras).`)
-  reasons.push(`Comprometimento vai de ${formatPct(commitmentBefore)} para ${formatPct(commitmentAfter)}.`)
-  if (leftoverAfter < 0) reasons.push(`Faltariam ${formatBRL(-leftoverAfter)} por mês.`)
-  else reasons.push(`Sobra mensal passaria a ${formatBRL(leftoverAfter)}.`)
-  if (input.downPayment > profile.reserveCurrent * 0.5 && input.downPayment > 0)
-    reasons.push('A entrada consome mais da metade da sua reserva atual.')
-  if (calc.financed > 0 && input.monthlyInterestPct > 0)
-    reasons.push(`Juros totais de ${formatBRL(calc.pmt * input.installments - calc.financed)}.`)
-
-  // Cenários alternativos
-  const alt = (title: string, description: string, down: number, n: number): WishAlternative => {
-    const c = monthlyBase(input, down, n)
-    const after = leftoverBefore - c.impact
-    const commit = income > 0 ? ((base + c.impact) / income) * 100 : 0
-    return { title, description, installments: n, downPayment: down, monthlyImpact: c.impact, commitmentAfter: commit, verdict: verdictFor(commit, after) }
+  if (calc.upfrontNeeded > 0) {
+    if (liq.upfrontShortfall > 0.5) {
+      reasons.push(
+        `Faltam ${formatBRL(liq.upfrontShortfall)} na saída inicial (${formatBRL(calc.upfrontNeeded)}), mesmo somando saldo projetado (${formatBRL(liq.projectedCashAtStart)}) e reserva (${formatBRL(profile.reserveCurrent)}).`,
+      )
+    } else if (liq.reserveUsed > 0) {
+      reasons.push(
+        `A saída inicial de ${formatBRL(calc.upfrontNeeded)} exigirá ${formatBRL(liq.reserveUsed)} da sua reserva (${formatPct(liq.reserveUsedPct)} do total).`,
+      )
+    } else {
+      reasons.push(
+        `A saída inicial de ${formatBRL(calc.upfrontNeeded)} cabe no saldo projetado até ${monthLabel(n.startMonth, true)} sem mexer na reserva.`,
+      )
+    }
   }
-  const alternatives: WishAlternative[] = [
-    alt('Entrada maior', 'Entrada 30% maior reduz parcela e juros.', Math.min(input.downPayment * 1.3 + input.price * 0.05, input.price), input.installments),
-    alt('Prazo mais longo', 'Mais parcelas aliviam o fluxo mensal, mas aumentam juros.', input.downPayment, Math.min(input.installments + 12, 84)),
-    alt('Esperar 6 meses', 'Juntando a sobra mensal, a entrada cresce.', Math.min(input.downPayment + Math.max(leftoverBefore, 0) * 6, input.price), input.installments),
-    alt('Bem 20% mais barato', 'Mirar num modelo mais acessível.', input.downPayment, input.installments),
-  ]
-  // "mais barato": recalcula com preço reduzido
-  const cheaper = { ...input, price: input.price * 0.8 }
-  const cc = monthlyBase(cheaper, Math.min(input.downPayment, cheaper.price), input.installments)
-  const cCommit = income > 0 ? ((base + cc.impact) / income) * 100 : 0
-  alternatives[3] = { ...alternatives[3], monthlyImpact: cc.impact, commitmentAfter: cCommit, verdict: verdictFor(cCommit, leftoverBefore - cc.impact) }
+
+  if (calc.monthlyImpact > 0) {
+    const parcelDesc =
+      calc.installmentValue > 0
+        ? `${calc.effectiveInstallments}× de ${formatBRL(calc.installmentValue)}${payoffMonthLabel ? ` até ${payoffMonthLabel}` : ''}`
+        : 'custos recorrentes'
+    const ongoingSuffix =
+      calc.installmentValue > 0 && calc.ongoingMonthlyCost > 0
+        ? ` + ${formatBRL(calc.ongoingMonthlyCost)}/mês recorrentes`
+        : ''
+    reasons.push(`Impacto mensal de ${formatBRL(calc.monthlyImpact)} (${parcelDesc}${ongoingSuffix}).`)
+  }
+
+  if (calc.paymentMode === 'cash' && calc.cashDiscountAmount > 0) {
+    reasons.push(
+      `Desconto à vista de ${formatPct(n.cashDiscountPct)} gera economia imediata de ${formatBRL(calc.cashDiscountAmount)}.`,
+    )
+  } else if (calc.totalInterest > 0) {
+    reasons.push(
+      `Juros totais de ${formatBRL(calc.totalInterest)} (taxa equivalente de ${formatPct(calc.effectiveAnnualRatePct)} ao ano).`,
+    )
+  }
+
+  if (calc.monthlyImpact > 0 || income > 0) {
+    if (leftoverAfter < 0) {
+      reasons.push(`Faltariam ${formatBRL(-leftoverAfter)}/mês no orçamento (${formatPct(commitmentAfter)} da renda comprometida).`)
+    } else if (calc.monthlyImpact > 0) {
+      reasons.push(
+        `Comprometimento vai de ${formatPct(commitmentBefore)} para ${formatPct(commitmentAfter)}, deixando ${formatBRL(leftoverAfter)}/mês livres.`,
+      )
+    } else if (liq.reserveUsed > 0 && safetyFloor > 0 && liq.reserveAfterUpfront < safetyFloor) {
+      reasons.push(
+        `Sua reserva ficaria em ${formatBRL(liq.reserveAfterUpfront)}, abaixo do colchão ideal de 3 meses (${formatBRL(safetyFloor)}).`,
+      )
+    }
+  }
+
+  const buildAlt = (title: string, description: string, patch: Partial<WishInput>): WishAlternative => {
+    const next = normalizeWishInput({ ...n, ...patch })
+    const ac = evaluateCore(next)
+    const after = leftoverBefore - ac.monthlyImpact
+    const commit = income > 0 ? ((baseline + ac.monthlyImpact) / income) * 100 : 0
+    const aLiq = evaluateLiquidity(ac.upfrontNeeded, next.startMonth, leftoverBefore, profile)
+    const aVerdict = evaluateVerdict(ac, aLiq, income, commit, after, safetyFloor)
+    return {
+      title,
+      description,
+      paymentMode: ac.paymentMode,
+      installments: ac.effectiveInstallments,
+      downPayment: next.paymentMode === 'cash' ? 0 : next.downPayment,
+      upfrontNeeded: ac.upfrontNeeded,
+      installmentValue: ac.installmentValue,
+      totalPaid: ac.totalPaid,
+      savingsVsCurrent: calc.totalPaid - ac.totalPaid,
+      monthlyImpact: ac.monthlyImpact,
+      commitmentAfter: commit,
+      verdict: aVerdict,
+      patch,
+    }
+  }
+
+  const cheaperPrice = Math.round(n.price * 0.85)
+  const cheaperDown = Math.min(n.downPayment, cheaperPrice)
+  const waitMonths = Math.min(Math.max(monthsToBuyCash ?? 3, 2), 12)
+  const waitExtra = Math.max(leftoverBefore, 0) * 0.7 * 6
+
+  let alternatives: WishAlternative[]
+  if (n.paymentMode === 'cash') {
+    const parcN = n.price >= 3000 ? 12 : 6
+    const betterDisc = n.cashDiscountPct < 10 ? 10 : Math.min(n.cashDiscountPct + 5, 25)
+    alternatives = [
+      buildAlt(
+        `Parcelar em ${parcN}× sem juros`,
+        'Preserva seu saldo e evita sacar da reserva.',
+        { paymentMode: 'installment', downPayment: 0, installments: parcN, monthlyInterestPct: 0, cashDiscountPct: 0 },
+      ),
+      buildAlt(
+        `Negociar ${betterDisc}% à vista`,
+        'Desconto maior reduz a saída inicial e gera economia direta.',
+        { paymentMode: 'cash', cashDiscountPct: betterDisc },
+      ),
+      buildAlt(
+        `Juntar por ${waitMonths} ${waitMonths === 1 ? 'mês' : 'meses'}`,
+        'Adia a compra para acumular caixa sem comprometer o pé de meia.',
+        { startMonth: addMonths(cm, waitMonths) },
+      ),
+      buildAlt(
+        'Opção 15% mais enxuta',
+        'Buscar modelo ou escopo com custo menor.',
+        { price: cheaperPrice },
+      ),
+    ]
+  } else if (n.paymentMode === 'installment') {
+    const targetCashDisc = Math.max(n.cashDiscountPct, 8)
+    const secondAlt =
+      n.installments < 12
+        ? buildAlt('Estender para 12× sem juros', 'Reduz a parcela mensal mantendo juros zero.', {
+            paymentMode: 'installment',
+            installments: 12,
+            monthlyInterestPct: 0,
+          })
+        : verdict === 'go'
+          ? buildAlt(
+              `Quitar em ${Math.max(Math.round(n.installments / 2), 3)}× sem juros`,
+              'Libera seu fluxo mensal pela metade do tempo.',
+              { paymentMode: 'installment', installments: Math.max(Math.round(n.installments / 2), 3), monthlyInterestPct: 0 },
+            )
+          : buildAlt('Dar 30% de entrada', 'Diminui o valor das parcelas futuras.', {
+              paymentMode: 'installment',
+              downPayment: Math.round(n.price * 0.3),
+            })
+
+    const thirdAlt =
+      n.downPayment === 0
+        ? buildAlt('Entrada de 25% + parcelas', 'Equilibra saída inicial e comprometimento mensal.', {
+            paymentMode: 'installment',
+            downPayment: Math.round(n.price * 0.25),
+          })
+        : buildAlt('Adiar 3 meses e juntar mais', 'Reforça o caixa antes de iniciar as parcelas.', {
+            startMonth: addMonths(n.startMonth, 3),
+            downPayment: Math.min(Math.round(n.downPayment + Math.max(leftoverBefore, 0) * 0.7 * 3), n.price),
+          })
+
+    alternatives = [
+      buildAlt(
+        `À vista com ${targetCashDisc}% desc.`,
+        'Economiza com desconto à vista e evita parcelas mensais.',
+        { paymentMode: 'cash', cashDiscountPct: targetCashDisc, downPayment: 0, monthlyInterestPct: 0 },
+      ),
+      secondAlt,
+      thirdAlt,
+      buildAlt('Opção 15% mais enxuta', 'Buscar modelo ou escopo mais acessível.', {
+        price: cheaperPrice,
+        downPayment: cheaperDown,
+      }),
+    ]
+  } else {
+    const boostedDown = Math.min(Math.round(n.downPayment + n.price * 0.15), n.price)
+    const secondFinAlt =
+      n.price <= 15000
+        ? buildAlt('Trocar por 12× sem juros', 'Elimina os juros do financiamento buscando condição sem acréscimo.', {
+            paymentMode: 'installment',
+            installments: 12,
+            monthlyInterestPct: 0,
+            downPayment: 0,
+          })
+        : verdict === 'go'
+          ? buildAlt(
+              `Reduzir para ${Math.max(Math.round(n.installments * 0.75), 6)}×`,
+              'Prazo menor corta bastante os juros totais.',
+              { paymentMode: 'financed', installments: Math.max(Math.round(n.installments * 0.75), 6) },
+            )
+          : buildAlt(
+              `Alongar para ${Math.min(n.installments + 12, 72)}×`,
+              'Alivia a parcela mensal, porém eleva os juros totais.',
+              { paymentMode: 'financed', installments: Math.min(n.installments + 12, 72) },
+            )
+
+    alternatives = [
+      buildAlt('Entrada 15% maior', 'Financia menos capital e reduz parcela e juros.', {
+        paymentMode: 'financed',
+        downPayment: boostedDown,
+      }),
+      secondFinAlt,
+      buildAlt('Esperar 6 meses poupando', 'Usa 70% da sobra mensal para aumentar a entrada.', {
+        startMonth: addMonths(n.startMonth, 6),
+        downPayment: Math.min(Math.round(n.downPayment + waitExtra), n.price),
+      }),
+      buildAlt('Opção 15% mais enxuta', 'Mirar num modelo ou escopo mais acessível.', {
+        price: cheaperPrice,
+        downPayment: cheaperDown,
+      }),
+    ]
+  }
 
   return {
-    financedAmount: calc.financed, installmentValue: calc.pmt, totalPaid,
-    totalInterest: Math.max(calc.pmt * input.installments - calc.financed, 0),
-    monthlyImpact: calc.impact, commitmentBefore, commitmentAfter, leftoverBefore, leftoverAfter,
-    verdict, reasons, alternatives,
+    paymentMode: calc.paymentMode,
+    effectivePrice: calc.effectivePrice,
+    cashDiscountAmount: calc.cashDiscountAmount,
+    upfrontNeeded: calc.upfrontNeeded,
+    effectiveInstallments: calc.effectiveInstallments,
+    financedAmount: calc.financedAmount,
+    installmentValue: calc.installmentValue,
+    totalPaid: calc.totalPaid,
+    totalInterest: calc.totalInterest,
+    ongoingMonthlyCost: calc.ongoingMonthlyCost,
+    monthlyImpact: calc.monthlyImpact,
+    effectiveAnnualRatePct: calc.effectiveAnnualRatePct,
+    payoffMonthLabel,
+    projectedCashAtStart: liq.projectedCashAtStart,
+    reserveUsed: liq.reserveUsed,
+    reserveUsedPct: liq.reserveUsedPct,
+    reserveAfterUpfront: liq.reserveAfterUpfront,
+    upfrontShortfall: liq.upfrontShortfall,
+    monthsToBuyCash,
+    safeMonthlySaving,
+    incomeUsed: income,
+    baselineMonthly: baseline,
+    commitmentBefore,
+    commitmentAfter,
+    leftoverBefore,
+    leftoverAfter,
+    verdict,
+    reasons,
+    alternatives,
   }
+}
+
+export function projectWishCashflow(
+  txs: Transaction[],
+  profile: Profile,
+  rawInput: WishInput,
+  result: WishResult,
+  count = 12,
+): ProjectionPoint[] {
+  const n = normalizeWishInput(rawInput)
+  const cm = currentMonth()
+  const outflows = analyzeFixedOutflows(txs, profile)
+  const income = outflows.effectiveIncome
+  const firstOffset = n.startMonth === cm ? 0 : 1
+  let balance = profile.currentBalance - (n.startMonth < cm ? result.upfrontNeeded : 0)
+
+  return Array.from({ length: count }, (_, i) => {
+    const month = addMonths(cm, firstOffset + i)
+    const base =
+      outflows.fixedMonthlyTotal +
+      outflows.variableAvg +
+      (month === cm ? outflows.activeInstallments : installmentsIn(txs, month))
+
+    const diff = monthDiff(n.startMonth, month)
+    const upfrontInMonth = month === n.startMonth ? result.upfrontNeeded : 0
+    const installmentInMonth =
+      result.effectiveInstallments > 0 && diff >= 0 && diff < result.effectiveInstallments
+        ? result.installmentValue
+        : 0
+    const ongoingInMonth = diff >= 0 ? result.ongoingMonthlyCost : 0
+
+    const expense = base + upfrontInMonth + installmentInMonth + ongoingInMonth
+    balance += income - expense
+    return { month, income, expense, net: income - expense, balance }
+  })
 }
 
 /* ---------- Reservas & Pé de Meia ---------- */

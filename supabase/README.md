@@ -17,6 +17,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 7 | `20261130180000_custom_categories_and_installments.sql` | Categorias customizadas (`categories`), liberação do domínio e `installment_group_id` |
 | 8 | `20261201105500_wish_simulations_edit_and_status.sql` | Status, notas, `updated_at` e policy de `UPDATE` em `wish_simulations` |
 | 9 | `20261201122000_reserve_entries.sql` | Extrato de aportes e resgates da reserva (`reserve_entries`), índice e RLS |
+| 10 | `20261201133000_wish_kind_home.sql` | Adiciona categoria `'home'` (Casa / Reforma) em `wish_simulations` |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -26,7 +27,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–9 (01/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–10 (01/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou
