@@ -114,9 +114,11 @@ export function ProjectionChart({ data }: { data: ProjectionPoint[] }) {
   )
 }
 
-export function ReserveChart({ data, goal }: { data: { label: string; safeBalance: number; targetBalance: number }[]; goal: number }) {
+export function ReserveChart({
+  data, goal, height = 220,
+}: { data: { label: string; safeBalance: number; targetBalance: number }[]; goal: number; height?: number }) {
   return (
-    <ResponsiveContainer width="100%" height={260}>
+    <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={data}>
         <defs>
           <linearGradient id="reserveGrad" x1="0" y1="0" x2="0" y2="1">

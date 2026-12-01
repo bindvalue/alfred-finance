@@ -16,6 +16,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 6 | `20261130170500_monthly_summary_view.sql` | View `monthly_summary` (receita/despesa por mês e categoria) |
 | 7 | `20261130180000_custom_categories_and_installments.sql` | Categorias customizadas (`categories`), liberação do domínio e `installment_group_id` |
 | 8 | `20261201105500_wish_simulations_edit_and_status.sql` | Status, notas, `updated_at` e policy de `UPDATE` em `wish_simulations` |
+| 9 | `20261201122000_reserve_entries.sql` | Extrato de aportes e resgates da reserva (`reserve_entries`), índice e RLS |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -25,7 +26,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–8 (01/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–9 (01/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou
@@ -70,6 +71,7 @@ auth.users 1─1 profiles 1─* fixed_expenses
                    ├─* categories
                    ├─* transactions ◄── of_transactions.matched_transaction_id
                    ├─* wish_simulations
+                   ├─* reserve_entries
                    ├─* of_consents
                    ├─* of_accounts
                    ├─* of_transactions

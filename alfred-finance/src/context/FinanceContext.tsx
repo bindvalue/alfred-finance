@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { CategoryMeta, Filters, OpenFinanceState, Profile, Theme, Transaction, TxType, WishSimulation } from '@/types'
+import type { CategoryMeta, Filters, OpenFinanceState, Profile, ReserveEntry, Theme, Transaction, TxType, WishSimulation } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { filterTransactions } from '@/services/financeEngine'
@@ -26,6 +26,10 @@ interface FinanceContextValue {
   wishes: WishSimulation[]
   saveWish: (wish: Omit<WishSimulation, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: string }) => WishSimulation
   removeWish: (id: string) => void
+  reserveEntries: ReserveEntry[]
+  addReserveEntry: (entry: Omit<ReserveEntry, 'id' | 'createdAt'>) => void
+  updateReserveEntry: (entry: ReserveEntry) => void
+  removeReserveEntry: (id: string) => void
   filters: Filters
   setFilters: (f: Partial<Filters>) => void
   theme: Theme
@@ -167,6 +171,50 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       removeWish: (id) => {
         setData((d) => d && { ...d, wishes: (d.wishes ?? []).filter((w) => w.id !== id) })
         persist(repo.deleteWish(id))
+      },
+      reserveEntries: data.reserveEntries ?? [],
+      addReserveEntry: (input) => {
+        const entry: ReserveEntry = { ...input, id: uid(), note: input.note.trim(), createdAt: new Date().toISOString() }
+        const signed = entry.type === 'deposit' ? entry.amount : -entry.amount
+        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent + signed) * 100) / 100)
+        const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
+        const sortDesc = (list: ReserveEntry[]) =>
+          [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          reserveEntries: sortDesc([entry, ...(d.reserveEntries ?? [])]),
+        })
+        persist(Promise.all([repo.upsertReserveEntry(entry), repo.saveProfile(nextProfile)]))
+      },
+      updateReserveEntry: (updated) => {
+        const prev = (data.reserveEntries ?? []).find((r) => r.id === updated.id)
+        const prevSigned = prev ? (prev.type === 'deposit' ? prev.amount : -prev.amount) : 0
+        const nextSigned = updated.type === 'deposit' ? updated.amount : -updated.amount
+        const delta = nextSigned - prevSigned
+        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent + delta) * 100) / 100)
+        const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
+        const clean: ReserveEntry = { ...updated, note: updated.note.trim() }
+        const sortDesc = (list: ReserveEntry[]) =>
+          [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          reserveEntries: sortDesc((d.reserveEntries ?? []).map((r) => (r.id === clean.id ? clean : r))),
+        })
+        persist(Promise.all([repo.upsertReserveEntry(clean), repo.saveProfile(nextProfile)]))
+      },
+      removeReserveEntry: (id) => {
+        const prev = (data.reserveEntries ?? []).find((r) => r.id === id)
+        const prevSigned = prev ? (prev.type === 'deposit' ? prev.amount : -prev.amount) : 0
+        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent - prevSigned) * 100) / 100)
+        const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
+        setData((d) => d && {
+          ...d,
+          profile: nextProfile,
+          reserveEntries: (d.reserveEntries ?? []).filter((r) => r.id !== id),
+        })
+        persist(Promise.all([repo.deleteReserveEntry(id), repo.saveProfile(nextProfile)]))
       },
       filters, setFilters, theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),

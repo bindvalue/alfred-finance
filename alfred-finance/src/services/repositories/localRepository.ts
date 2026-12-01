@@ -1,6 +1,6 @@
 import { buildSeedTransactions, seedProfile } from '@/data/seed'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryMeta, OpenFinanceState, Profile, Transaction, WishSimulation } from '@/types'
+import type { CategoryMeta, OpenFinanceState, Profile, ReserveEntry, Transaction, WishSimulation } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 const K = {
@@ -9,6 +9,7 @@ const K = {
   of: 'alfred:open-finance',
   cat: 'alfred:categories',
   wish: 'alfred:wishes',
+  reserve: 'alfred:reserve-entries',
 }
 
 function read<T>(key: string, fallback: () => T): T {
@@ -20,12 +21,16 @@ function read<T>(key: string, fallback: () => T): T {
 }
 const write = (key: string, v: unknown) => localStorage.setItem(key, JSON.stringify(v))
 
+const sortReserve = (list: ReserveEntry[]) =>
+  [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+
 const demo = (): FinanceData => ({
   profile: seedProfile,
   transactions: buildSeedTransactions(),
   openFinance: emptyOpenFinance,
   customCategories: [],
   wishes: [],
+  reserveEntries: [],
 })
 
 export const localRepository: FinanceRepository = {
@@ -37,6 +42,7 @@ export const localRepository: FinanceRepository = {
       openFinance: read<OpenFinanceState>(K.of, () => emptyOpenFinance),
       customCategories: read<CategoryMeta[]>(K.cat, () => []),
       wishes: read<WishSimulation[]>(K.wish, () => []),
+      reserveEntries: sortReserve(read<ReserveEntry[]>(K.reserve, () => [])),
     }
   },
   async saveProfile(p) { write(K.profile, p) },
@@ -69,10 +75,19 @@ export const localRepository: FinanceRepository = {
   async deleteWish(id) {
     write(K.wish, read<WishSimulation[]>(K.wish, () => []).filter((w) => w.id !== id))
   },
+  async upsertReserveEntry(entry) {
+    const all = read<ReserveEntry[]>(K.reserve, () => [])
+    const next = sortReserve([entry, ...all.filter((r) => r.id !== entry.id)])
+    write(K.reserve, next)
+  },
+  async deleteReserveEntry(id) {
+    write(K.reserve, read<ReserveEntry[]>(K.reserve, () => []).filter((r) => r.id !== id))
+  },
   async saveOpenFinance(s) { write(K.of, s) },
   async reset() {
     const d = demo()
-    write(K.profile, d.profile); write(K.tx, d.transactions); write(K.of, d.openFinance); write(K.cat, []); write(K.wish, [])
+    write(K.profile, d.profile); write(K.tx, d.transactions); write(K.of, d.openFinance)
+    write(K.cat, []); write(K.wish, []); write(K.reserve, [])
     return d
   },
 }

@@ -1,241 +1,321 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  AlertOctagon, AlertTriangle, CalendarClock, Check, CheckCircle2, Info,
-  Minus, PiggyBank, Plus, Receipt, Save, ShieldCheck, Wallet,
+  AlertOctagon, AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2,
+  Info, MoreHorizontal, Pencil, PiggyBank, Plus, SlidersHorizontal, Trash2,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import { Card, CardHeader, Stat } from '@/components/ui/Card'
-import { Input, fieldClass } from '@/components/ui/Input'
+import { Card, CardHeader } from '@/components/ui/Card'
+import { DatePicker } from '@/components/ui/DatePicker'
+import { Dropdown } from '@/components/ui/Dropdown'
+import { Input } from '@/components/ui/Input'
+import { Modal } from '@/components/ui/Modal'
 import { ReserveChart } from '@/components/charts/Charts'
 import { categoryMeta } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import { analyzeReserve, type ReserveBasis, type ReserveInsight } from '@/services/financeEngine'
-import { formatBRL, formatPct } from '@/utils/format'
+import type { ReserveEntry, ReserveEntryType } from '@/types'
+import { formatBRL, formatDate, formatPct, todayISO } from '@/utils/format'
 import { cn } from '@/utils/cn'
 
-const BASIS_OPTIONS: { value: ReserveBasis; label: string; hint: string }[] = [
-  { value: 'fixed', label: 'Saídas fixas', hint: 'Apenas contas fixas mensais' },
-  { value: 'fixed_installments', label: 'Fixas + Parcelas', hint: 'Fixas e parcelas ativas' },
-  { value: 'full', label: 'Custo completo', hint: 'Fixas, parcelas e variáveis' },
+const BASIS_OPTIONS: { value: ReserveBasis; label: string }[] = [
+  { value: 'fixed', label: 'Fixas' },
+  { value: 'fixed_installments', label: 'Fixas + Parc.' },
+  { value: 'full', label: 'Completo' },
 ]
 
-const INSIGHT_STYLE: Record<ReserveInsight['level'], { icon: typeof Info; box: string; color: string }> = {
-  critical: { icon: AlertOctagon, box: 'border-neg/30 bg-neg/10', color: 'text-neg' },
-  warning: { icon: AlertTriangle, box: 'border-warn/30 bg-warn/10', color: 'text-warn' },
-  info: { icon: Info, box: 'border-line bg-elevated', color: 'text-muted' },
-  positive: { icon: CheckCircle2, box: 'border-pos/30 bg-pos/10', color: 'text-pos' },
+const INSIGHT_STYLE: Record<ReserveInsight['level'], { icon: typeof Info; color: string; bg: string }> = {
+  critical: { icon: AlertOctagon, color: 'text-neg', bg: 'bg-neg/10 border-neg/25' },
+  warning: { icon: AlertTriangle, color: 'text-warn', bg: 'bg-warn/10 border-warn/25' },
+  info: { icon: Info, color: 'text-muted', bg: 'bg-elevated/70 border-line' },
+  positive: { icon: CheckCircle2, color: 'text-pos', bg: 'bg-pos/10 border-pos/25' },
 }
 
 export function Reserves() {
-  const { profile, setProfile, transactions, categories } = useFinance()
+  const {
+    profile, setProfile, transactions, categories,
+    reserveEntries, addReserveEntry, updateReserveEntry, removeReserveEntry,
+  } = useFinance()
 
-  const [reserveCurrent, setReserveCurrent] = useState(profile.reserveCurrent)
-  const [reserveGoal, setReserveGoal] = useState(profile.reserveGoal)
+  // Filtros e parâmetros da projeção
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | ReserveEntryType>('all')
+  const [sideTab, setSideTab] = useState<'insights' | 'fixed'>('insights')
   const [basis, setBasis] = useState<ReserveBasis>('fixed')
   const [targetMonths, setTargetMonths] = useState(12)
   const [monthlyYieldPct, setMonthlyYieldPct] = useState(0.85)
-  const [quickAmount, setQuickAmount] = useState('')
-  const [savedFlash, setSavedFlash] = useState(false)
+
+  // Modal de Aporte / Resgate
+  const [entryModal, setEntryModal] = useState(false)
+  const [editingEntry, setEditingEntry] = useState<ReserveEntry | null>(null)
+  const [entryType, setEntryType] = useState<ReserveEntryType>('deposit')
+  const [entryAmount, setEntryAmount] = useState('')
+  const [entryDate, setEntryDate] = useState(todayISO())
+  const [entryNote, setEntryNote] = useState('')
+
+  // Modal de Meta & Saldo inicial
+  const [goalModal, setGoalModal] = useState(false)
+  const [draftGoal, setDraftGoal] = useState(profile.reserveGoal)
+  const [draftCurrent, setDraftCurrent] = useState(profile.reserveCurrent)
 
   useEffect(() => {
-    setReserveCurrent(profile.reserveCurrent)
-    setReserveGoal(profile.reserveGoal)
-  }, [profile.reserveCurrent, profile.reserveGoal])
-
-  const dirty = reserveCurrent !== profile.reserveCurrent || reserveGoal !== profile.reserveGoal
+    setDraftGoal(profile.reserveGoal)
+    setDraftCurrent(profile.reserveCurrent)
+  }, [profile.reserveGoal, profile.reserveCurrent])
 
   const analysis = useMemo(
-    () =>
-      analyzeReserve(transactions, profile, {
-        basis,
-        targetMonths,
-        monthlyYieldPct,
-        customCurrent: reserveCurrent,
-        customGoal: reserveGoal,
-      }),
-    [transactions, profile, basis, targetMonths, monthlyYieldPct, reserveCurrent, reserveGoal],
+    () => analyzeReserve(transactions, profile, { basis, targetMonths, monthlyYieldPct }),
+    [transactions, profile, basis, targetMonths, monthlyYieldPct],
   )
 
-  const saveGoals = () => {
-    setProfile({ ...profile, reserveCurrent, reserveGoal })
-    setSavedFlash(true)
-  }
+  const filteredEntries = useMemo(
+    () => (ledgerFilter === 'all' ? reserveEntries : reserveEntries.filter((e) => e.type === ledgerFilter)),
+    [reserveEntries, ledgerFilter],
+  )
 
-  const applyDelta = (delta: number) => {
-    const next = Math.max(0, Math.round((reserveCurrent + delta) * 100) / 100)
-    setReserveCurrent(next)
-    setProfile({ ...profile, reserveCurrent: next, reserveGoal })
-    setSavedFlash(true)
-  }
+  const totals = useMemo(() => {
+    const deposited = reserveEntries.filter((e) => e.type === 'deposit').reduce((a, e) => a + e.amount, 0)
+    const withdrawn = reserveEntries.filter((e) => e.type === 'withdraw').reduce((a, e) => a + e.amount, 0)
+    return { deposited, withdrawn }
+  }, [reserveEntries])
 
-  const handleQuickInput = (sign: 1 | -1) => {
-    const val = Number(quickAmount)
-    if (!val || val <= 0) return
-    applyDelta(sign * val)
-    setQuickAmount('')
-  }
-
-  const num = (v: string) => Math.max(Number(v) || 0, 0)
-  const coverLabel = analysis.monthsCovered.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const safePace = analysis.paces.find((p) => p.recommended) ?? analysis.paces[1]
+  const coverStr = analysis.monthsCovered.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
+  const openNewEntry = (defaultType: ReserveEntryType = 'deposit') => {
+    setEditingEntry(null)
+    setEntryType(defaultType)
+    setEntryAmount('')
+    setEntryDate(todayISO())
+    setEntryNote('')
+    setEntryModal(true)
+  }
+
+  const openEditEntry = (entry: ReserveEntry) => {
+    setEditingEntry(entry)
+    setEntryType(entry.type)
+    setEntryAmount(String(entry.amount))
+    setEntryDate(entry.date)
+    setEntryNote(entry.note)
+    setEntryModal(true)
+  }
+
+  const submitEntry = () => {
+    const amt = Number(entryAmount)
+    if (!amt || amt <= 0 || !entryDate) return
+    if (editingEntry) {
+      updateReserveEntry({ ...editingEntry, type: entryType, amount: amt, date: entryDate, note: entryNote })
+    } else {
+      addReserveEntry({ type: entryType, amount: amt, date: entryDate, note: entryNote })
+    }
+    setEntryModal(false)
+  }
+
+  const saveGoalModal = () => {
+    setProfile({
+      ...profile,
+      reserveGoal: Math.max(0, draftGoal),
+      reserveCurrent: Math.max(0, draftCurrent),
+    })
+    setGoalModal(false)
+  }
+
+  // Prévia do saldo resultante dentro do modal de aporte
+  const previewBalance = useMemo(() => {
+    const amt = Number(entryAmount) || 0
+    const nextSigned = entryType === 'deposit' ? amt : -amt
+    const prevSigned = editingEntry ? (editingEntry.type === 'deposit' ? editingEntry.amount : -editingEntry.amount) : 0
+    return Math.max(0, Math.round((profile.reserveCurrent + nextSigned - prevSigned) * 100) / 100)
+  }, [entryAmount, entryType, editingEntry, profile.reserveCurrent])
 
   const verdictBadge = {
-    safe: { label: 'Prazo confortável', tone: 'pos' as const },
-    tight: { label: 'Prazo apertado', tone: 'warn' as const },
-    unrealistic: { label: 'Acima da sobra livre', tone: 'neg' as const },
+    safe: { label: 'Confortável', tone: 'pos' as const },
+    tight: { label: 'Apertado', tone: 'warn' as const },
+    unrealistic: { label: 'Acima da sobra', tone: 'neg' as const },
   }[analysis.verdict]
 
   return (
     <>
       <Topbar
-        title="Pé de meia & Reservas"
-        subtitle="Planeje sua reserva com base nas suas saídas fixas mensais."
+        title="Pé de meia"
+        subtitle="Suas reservas e aportes organizados com clareza."
         actions={
-          <Button disabled={!dirty} onClick={saveGoals}>
-            {savedFlash && !dirty ? <Check size={16} /> : <Save size={16} />}
-            {savedFlash && !dirty ? 'Salvo ✓' : 'Salvar meta e saldo'}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => { setDraftGoal(profile.reserveGoal); setDraftCurrent(profile.reserveCurrent); setGoalModal(true) }}>
+              <SlidersHorizontal size={15} />Ajustar meta
+            </Button>
+            <Button onClick={() => openNewEntry('deposit')}>
+              <Plus size={16} />Novo aporte
+            </Button>
+          </>
         }
       />
 
-      {/* Card Hero de Progresso + Aporte Rápido */}
-      <Card className="p-5 sm:p-6">
+      {/* Bloco 1: Card Hero Apple Savings */}
+      <Card className="p-6 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-medium text-muted">
-              <PiggyBank size={15} className="text-gold" />
-              <span>Saldo acumulado no pé de meia</span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
-              <span className="money font-display text-3xl font-semibold text-gold sm:text-4xl">
+            <div className="text-xs font-medium text-muted">Saldo acumulado</div>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="money font-display text-4xl font-semibold tracking-tight text-gold sm:text-5xl">
                 {formatBRL(analysis.current)}
               </span>
               <span className="text-sm text-muted">
-                de <b className="money text-ink">{formatBRL(analysis.goal)}</b>
+                de <span className="money font-medium text-ink">{formatBRL(analysis.goal)}</span>
+                {analysis.goal > 0 && ` · ${formatPct(analysis.progressPct, 0)}`}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={analysis.monthsCovered >= 6 ? 'pos' : analysis.monthsCovered >= 3 ? 'gold' : 'warn'} className="px-3 py-1 text-xs">
-              {analysis.monthlyBaseCost > 0 ? `${coverLabel} meses cobertos` : 'Defina suas saídas fixas'}
-            </Badge>
-            <Badge tone="neutral" className="money px-3 py-1 text-xs">
-              {formatPct(analysis.progressPct, 0)} da meta
-            </Badge>
-          </div>
+          <Badge tone={analysis.monthsCovered >= 6 ? 'pos' : analysis.monthsCovered >= 3 ? 'gold' : 'warn'} className="px-3 py-1 text-xs">
+            {analysis.monthlyBaseCost > 0 ? `${coverStr} meses de ${BASIS_OPTIONS.find((b) => b.value === basis)?.label.toLowerCase()}` : 'Sem saídas fixas cadastradas'}
+          </Badge>
         </div>
 
-        <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-elevated">
+        <div className="mt-5 h-2 overflow-hidden rounded-full bg-elevated">
           <div
             className="h-full rounded-full bg-gradient-to-r from-amber-500 to-gold transition-all duration-500 ease-apple"
             style={{ width: `${Math.min(analysis.progressPct, 100)}%` }}
           />
         </div>
 
-        <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted">
-          <span>
-            {analysis.remaining === 0
-              ? 'Meta atingida! Sua reserva está completa.'
-              : `Faltam ${formatBRL(analysis.remaining)} para atingir a meta.`}
-          </span>
-          <span>Base atual: {formatBRL(analysis.monthlyBaseCost)}/mês</span>
-        </div>
-
-        {/* Barra de aporte / resgate rápido */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line/80 pt-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted">Movimento rápido:</span>
-            {[200, 500, 1000].map((val) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => applyDelta(val)}
-                className="money rounded-xl border border-line bg-elevated px-3 py-1.5 text-xs font-medium text-pos transition hover:border-pos/40 hover:bg-pos/10"
-              >
-                + {formatBRL(val)}
-              </button>
-            ))}
+        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-line/70 pt-4 sm:grid-cols-3">
+          <div>
+            <div className="text-xs text-muted">Saídas fixas mensais</div>
+            <div className="money mt-0.5 text-lg font-semibold text-ink">{formatBRL(analysis.outflows.fixedMonthlyTotal)}</div>
+            <div className="text-[11px] text-muted">{analysis.outflows.fixedItems.length} contas fixas consultadas</div>
           </div>
-
-          <div className="flex w-full items-center gap-1.5 sm:w-auto">
-            <div className="relative flex-1 sm:w-32">
-              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted">R$</span>
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                placeholder="Outro valor"
-                value={quickAmount}
-                onChange={(e) => setQuickAmount(e.target.value)}
-                className={cn(fieldClass, 'money h-8 rounded-lg pl-7 pr-2 text-right text-xs')}
-              />
+          <div>
+            <div className="text-xs text-muted">Aporte seguro recomendado</div>
+            <div className="money mt-0.5 text-lg font-semibold text-pos">
+              {formatBRL(analysis.safeDeposit)}<span className="text-xs font-normal text-muted">/mês</span>
             </div>
-            <Button size="sm" variant="secondary" disabled={!(Number(quickAmount) > 0)} onClick={() => handleQuickInput(1)}>
-              <Plus size={14} />Aportar
-            </Button>
-            <Button size="sm" variant="ghost" disabled={!(Number(quickAmount) > 0) || reserveCurrent <= 0} onClick={() => handleQuickInput(-1)}>
-              <Minus size={14} />Retirar
-            </Button>
+            <div className="text-[11px] text-muted">Preserva {formatBRL(analysis.safeMargin)}/mês de folga</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted">Previsão no ritmo seguro</div>
+            <div className="money mt-0.5 text-lg font-semibold text-ink">
+              {safePace.monthsToGoal === 0
+                ? 'Meta atingida'
+                : safePace.monthsToGoal === null
+                  ? 'Sem sobra livre'
+                  : `${safePace.monthsToGoal} ${safePace.monthsToGoal === 1 ? 'mês' : 'meses'}`}
+            </div>
+            <div className="text-[11px] capitalize text-muted">
+              {safePace.targetMonthLabel ? `Estimado para ${safePace.targetMonthLabel}` : 'Ajuste saídas ou meta'}
+            </div>
           </div>
         </div>
       </Card>
 
-      {/* 4 KPIs principais */}
-      <section className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat
-          label="Saídas fixas mensais"
-          value={formatBRL(analysis.outflows.fixedMonthlyTotal)}
-          icon={<Receipt size={16} className="text-muted" />}
-          sub={`${analysis.outflows.fixedItems.length} contas recorrentes identificadas`}
-        />
-        <Stat
-          label="Aporte seguro / mês"
-          value={formatBRL(analysis.safeDeposit)}
-          tone="gold"
-          icon={<ShieldCheck size={16} className="text-gold" />}
-          sub="70% da sua sobra livre mensal"
-        />
-        <Stat
-          label="Prazo no ritmo seguro"
-          value={
-            safePace.monthsToGoal === 0
-              ? 'Atingida'
-              : safePace.monthsToGoal === null
-                ? 'Sem sobra'
-                : `${safePace.monthsToGoal} ${safePace.monthsToGoal === 1 ? 'mês' : 'meses'}`
-          }
-          tone={safePace.monthsToGoal === null ? 'neg' : 'pos'}
-          icon={<CalendarClock size={16} />}
-          sub={safePace.targetMonthLabel ? `Previsão: ${safePace.targetMonthLabel}` : 'Ajuste saídas ou renda'}
-        />
-        <Stat
-          label="Folga preservada"
-          value={formatBRL(analysis.safeMargin)}
-          tone={analysis.safeMargin > 0 ? 'pos' : 'warn'}
-          icon={<Wallet size={16} />}
-          sub={`Sobra livre total: ${formatBRL(analysis.freeCashflow)}/mês`}
-        />
-      </section>
+      {/* Bloco 2: Extrato de Aportes (esquerda) + Projeção & Insights (direita) */}
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Extrato de Aportes */}
+        <Card className="flex flex-col overflow-hidden lg:col-span-7">
+          <CardHeader
+            title="Histórico de aportes"
+            subtitle={
+              reserveEntries.length > 0
+                ? `${reserveEntries.length} ${reserveEntries.length === 1 ? 'lançamento' : 'lançamentos'} · Aportado ${formatBRL(totals.deposited)}`
+                : 'Acompanhe cada depósito e resgate com data'
+            }
+            action={
+              <div className="flex h-8 rounded-lg border border-line bg-elevated p-0.5 text-xs">
+                {([['all', 'Todos'], ['deposit', 'Aportes'], ['withdraw', 'Resgates']] as ['all' | ReserveEntryType, string][]).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setLedgerFilter(k)}
+                    className={cn(
+                      'rounded-md px-2.5 transition',
+                      ledgerFilter === k ? 'bg-surface font-medium text-ink shadow-sm' : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            }
+          />
 
-      {/* Simulador de Meta & Gráfico */}
-      <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <Card className="lg:col-span-2">
-          <CardHeader title="Configurar meta e prazo" subtitle="Calcule quanto juntar sem sufocar seu mês" />
-          <div className="space-y-4 p-5">
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-muted">Base da consulta</span>
+          <div className="mt-3 flex-1">
+            {filteredEntries.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-elevated text-gold">
+                  <PiggyBank size={22} />
+                </div>
+                <div className="text-sm font-medium text-ink">
+                  {reserveEntries.length === 0 ? 'Nenhum aporte registrado ainda' : 'Nenhum movimento nesse filtro'}
+                </div>
+                <p className="mt-1 max-w-xs text-xs text-muted">
+                  Registre seus depósitos no pé de meia para manter o histórico completo por data e atualizar o saldo automaticamente.
+                </p>
+                {reserveEntries.length === 0 && (
+                  <Button size="sm" className="mt-4" onClick={() => openNewEntry('deposit')}>
+                    <Plus size={14} />Registrar primeiro aporte
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <ul className="divide-y divide-line/60">
+                {filteredEntries.map((entry) => {
+                  const isDeposit = entry.type === 'deposit'
+                  return (
+                    <li key={entry.id} className="flex items-center gap-3.5 px-5 py-3.5 transition hover:bg-elevated/40">
+                      <div
+                        className={cn(
+                          'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
+                          isDeposit ? 'bg-pos/15 text-pos' : 'bg-neg/15 text-neg',
+                        )}
+                      >
+                        {isDeposit ? <ArrowUpRight size={17} /> : <ArrowDownLeft size={17} />}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-ink">
+                          {entry.note || (isDeposit ? 'Aporte na reserva' : 'Resgate da reserva')}
+                        </div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          {formatDate(entry.date)} · {isDeposit ? 'Aporte' : 'Resgate'}
+                        </div>
+                      </div>
+
+                      <div className={cn('money shrink-0 text-right text-sm font-semibold', isDeposit ? 'text-pos' : 'text-ink')}>
+                        {isDeposit ? '+' : '−'} {formatBRL(entry.amount)}
+                      </div>
+
+                      <Dropdown
+                        trigger={<MoreHorizontal size={16} />}
+                        items={[
+                          { label: 'Editar', icon: <Pencil size={14} />, onClick: () => openEditEntry(entry) },
+                          { label: 'Excluir', icon: <Trash2 size={14} />, danger: true, onClick: () => removeReserveEntry(entry.id) },
+                        ]}
+                      />
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        </Card>
+
+        {/* Coluna Direita: Projeção + Insights / Saídas Fixas */}
+        <div className="space-y-5 lg:col-span-5">
+          <Card>
+            <CardHeader
+              title="Projeção de crescimento"
+              subtitle="Simule base, prazo e rendimento"
+              action={<Badge tone={verdictBadge.tone}>{verdictBadge.label}</Badge>}
+            />
+            <div className="space-y-3.5 p-5 pt-3">
               <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-elevated p-0.5 text-xs font-medium">
                 {BASIS_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
-                    title={opt.hint}
                     onClick={() => setBasis(opt.value)}
                     className={cn(
-                      'rounded-[10px] px-2 py-1.5 transition',
+                      'rounded-[10px] py-1.5 transition',
                       basis === opt.value ? 'bg-surface text-gold shadow-sm' : 'text-muted hover:text-ink',
                     )}
                   >
@@ -243,224 +323,275 @@ export function Reserves() {
                   </button>
                 ))}
               </div>
-              <p className="mt-1 text-[11px] text-muted">
-                {BASIS_OPTIONS.find((o) => o.value === basis)?.hint}: <b className="money text-ink">{formatBRL(analysis.monthlyBaseCost)}/mês</b>
-              </p>
-            </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                label="Reserva atual"
-                money
-                value={reserveCurrent || ''}
-                onChange={(e) => { setSavedFlash(false); setReserveCurrent(num(e.target.value)) }}
-              />
-              <Input
-                label="Meta desejada"
-                money
-                value={reserveGoal || ''}
-                onChange={(e) => { setSavedFlash(false); setReserveGoal(num(e.target.value)) }}
-              />
-            </div>
-
-            {analysis.monthlyBaseCost > 0 && (
-              <div>
-                <span className="mb-1.5 block text-[11px] text-muted">Sugestões rápidas sobre a base mensal:</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { m: 3, label: '3 meses' },
-                    { m: 6, label: '6 meses (ideal)' },
-                    { m: 12, label: '12 meses' },
-                  ].map((s) => {
-                    const suggested = Math.round(analysis.monthlyBaseCost * s.m)
-                    const active = Math.abs(reserveGoal - suggested) < 1
-                    return (
-                      <button
-                        key={s.m}
-                        type="button"
-                        onClick={() => { setSavedFlash(false); setReserveGoal(suggested) }}
-                        className={cn(
-                          'rounded-full border px-2.5 py-1 text-xs transition',
-                          active ? 'border-gold bg-gold/15 text-gold' : 'border-line bg-elevated text-muted hover:text-ink',
-                        )}
-                      >
-                        {s.label} · <span className="money">{formatBRL(suggested)}</span>
-                      </button>
-                    )
-                  })}
-                </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Prazo desejado"
+                  type="number"
+                  min={1}
+                  max={120}
+                  suffix="meses"
+                  value={targetMonths}
+                  onChange={(e) => setTargetMonths(Math.max(1, Math.min(120, Number(e.target.value) || 1)))}
+                />
+                <Input
+                  label="Rendimento"
+                  type="number"
+                  step="0.05"
+                  min={0}
+                  max={5}
+                  suffix="% a.m."
+                  value={monthlyYieldPct}
+                  onChange={(e) => setMonthlyYieldPct(Math.max(0, Number(e.target.value) || 0))}
+                />
               </div>
-            )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                label="Prazo desejado"
-                type="number"
-                min={1}
-                max={120}
-                suffix="meses"
-                value={targetMonths}
-                onChange={(e) => setTargetMonths(Math.max(1, Math.min(120, num(e.target.value) || 1)))}
-              />
-              <Input
-                label="Rendimento estimado"
-                type="number"
-                step="0.05"
-                min={0}
-                max={5}
-                suffix="% a.m."
-                value={monthlyYieldPct}
-                onChange={(e) => setMonthlyYieldPct(num(e.target.value))}
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { label: 'Sem rendimento (0%)', val: 0 },
-                { label: 'CDI líquido (0,85%)', val: 0.85 },
-                { label: '1,0% a.m.', val: 1 },
-              ].map((y) => (
-                <button
-                  key={y.label}
-                  type="button"
-                  onClick={() => setMonthlyYieldPct(y.val)}
-                  className={cn(
-                    'rounded-full border px-2.5 py-1 text-[11px] transition',
-                    monthlyYieldPct === y.val ? 'border-gold/60 bg-gold/10 text-gold' : 'border-line text-muted hover:text-ink',
-                  )}
-                >
-                  {y.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="rounded-2xl border border-line bg-elevated/70 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted">Para bater em {targetMonths} {targetMonths === 1 ? 'mês' : 'meses'}</span>
-                <Badge tone={verdictBadge.tone}>{verdictBadge.label}</Badge>
+              <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
+                <span className="text-muted">Para bater em {targetMonths} {targetMonths === 1 ? 'mês' : 'meses'}</span>
+                <span className="money text-sm font-semibold text-ink">{formatBRL(analysis.requiredMonthlyForTarget)}/mês</span>
               </div>
-              <div className="money mt-1.5 text-xl font-semibold text-ink">
-                {formatBRL(analysis.requiredMonthlyForTarget)}<span className="text-xs font-normal text-muted">/mês</span>
-              </div>
-              <p className="mt-1 text-xs text-muted">
-                Limite seguro recomendado: <b className="money text-gold">{formatBRL(analysis.safeDeposit)}/mês</b>
-              </p>
-            </div>
-          </div>
-        </Card>
 
-        <div className="space-y-4 lg:col-span-3">
-          <Card>
-            <CardHeader title="Projeção do pé de meia" subtitle="Ritmo seguro (70% da sobra) vs. ritmo para o prazo desejado" />
-            <div className="p-3">
-              <ReserveChart data={analysis.projection} goal={analysis.goal} />
+              <ReserveChart data={analysis.projection} goal={analysis.goal} height={195} />
+
+              <div className="grid grid-cols-3 gap-2 border-t border-line/70 pt-3 text-center">
+                {analysis.paces.map((p) => (
+                  <div
+                    key={p.id}
+                    className={cn(
+                      'rounded-xl border px-2 py-2',
+                      p.recommended ? 'border-gold/50 bg-gold/10' : 'border-line/70 bg-elevated/40',
+                    )}
+                  >
+                    <div className="truncate text-[10px] font-medium text-muted">{p.id === 'safe' ? 'Seguro' : p.label}</div>
+                    <div className="money mt-0.5 text-xs font-semibold text-ink">{formatBRL(p.monthlyDeposit)}</div>
+                    <div className="text-[10px] text-muted">
+                      {p.monthsToGoal === 0 ? 'Concluída' : p.monthsToGoal === null ? '—' : `${p.monthsToGoal}m`}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </Card>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {analysis.paces.map((p) => (
-              <Card
-                key={p.id}
-                className={cn('p-4', p.recommended && 'border-gold/60 bg-elevated/50 ring-1 ring-gold/25')}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold">{p.label}</span>
-                  {p.recommended && <Badge tone="gold">Ideal</Badge>}
-                </div>
-                <div className="money mt-2 text-lg font-semibold text-ink">
-                  {formatBRL(p.monthlyDeposit)}<span className="text-xs font-normal text-muted">/mês</span>
-                </div>
-                <p className="mt-1 text-[11px] text-muted">{p.description}</p>
-                <div className="mt-3 space-y-1 border-t border-line/70 pt-2 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted">Folga livre</span>
-                    <span className="money text-pos">{formatBRL(p.marginLeft)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted">Prazo</span>
-                    <span className="money text-ink">
-                      {p.monthsToGoal === 0 ? 'Concluída' : p.monthsToGoal === null ? '—' : `${p.monthsToGoal} meses`}
-                    </span>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Raio-X das Saídas Fixas + Insights do Alfred */}
-      <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="Saídas fixas consultadas"
-            subtitle="Origem automática do seu Perfil e lançamentos mensais"
-            action={<Badge tone="gold" className="money">{formatBRL(analysis.outflows.fixedMonthlyTotal)}/mês</Badge>}
-          />
-          <div className="p-5">
-            {analysis.outflows.fixedItems.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted">
-                Nenhuma despesa fixa encontrada. Cadastre suas contas fixas no Perfil ou marque lançamentos como Fixa.
-              </p>
-            ) : (
-              <ul className="space-y-3">
-                {analysis.outflows.fixedItems.map((item) => {
-                  const cat = categoryMeta(item.category, categories)
-                  const pct = analysis.outflows.fixedMonthlyTotal > 0 ? (item.amount / analysis.outflows.fixedMonthlyTotal) * 100 : 0
-                  return (
-                    <li key={`${item.origin}-${item.id}`} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-sm">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: cat.color }} />
-                          <span className="truncate font-medium">{item.name}</span>
-                          <Badge>{item.origin === 'transaction' ? 'Lançamento' : 'Perfil'}</Badge>
-                        </span>
-                        <span className="money shrink-0 font-medium">{formatBRL(item.amount)}</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
-                        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: cat.color }} />
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-
-            <div className="mt-4 space-y-1 border-t border-line pt-3 text-xs text-muted">
-              <div className="flex justify-between">
-                <span>Parcelas ativas no mês</span>
-                <span className="money text-ink">{formatBRL(analysis.outflows.activeInstallments)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Média de gastos variáveis</span>
-                <span className="money text-ink">{formatBRL(analysis.outflows.variableAvg)}</span>
-              </div>
-              <div className="flex justify-between font-medium text-ink">
-                <span>Renda considerada</span>
-                <span className="money">{formatBRL(analysis.outflows.effectiveIncome)}</span>
+          <Card>
+            <div className="flex items-center justify-between gap-2 border-b border-line/70 px-5 py-3.5">
+              <div className="flex rounded-xl border border-line bg-elevated p-0.5 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setSideTab('insights')}
+                  className={cn('rounded-[10px] px-3 py-1.5 transition', sideTab === 'insights' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+                >
+                  Insights do Alfred
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSideTab('fixed')}
+                  className={cn('rounded-[10px] px-3 py-1.5 transition', sideTab === 'fixed' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+                >
+                  Saídas fixas ({analysis.outflows.fixedItems.length})
+                </button>
               </div>
             </div>
-          </div>
-        </Card>
 
-        <Card>
-          <CardHeader title="Insights do Alfred" subtitle="Recomendações para juntar com segurança" />
-          <div className="space-y-3 p-5">
-            {analysis.insights.map((ins) => {
-              const s = INSIGHT_STYLE[ins.level]
-              return (
-                <div key={ins.id} className={cn('flex gap-3 rounded-2xl border p-4', s.box)}>
-                  <s.icon size={19} className={cn('mt-0.5 shrink-0', s.color)} />
-                  <div>
-                    <div className="text-sm font-semibold">{ins.title}</div>
-                    <p className="mt-1 text-sm text-muted">{ins.message}</p>
+            <div className="p-5">
+              {sideTab === 'insights' ? (
+                <div className="space-y-2.5">
+                  {analysis.insights.map((ins) => {
+                    const s = INSIGHT_STYLE[ins.level]
+                    return (
+                      <div key={ins.id} className={cn('flex gap-3 rounded-2xl border p-3.5', s.bg)}>
+                        <s.icon size={17} className={cn('mt-0.5 shrink-0', s.color)} />
+                        <div>
+                          <div className="text-xs font-semibold text-ink">{ins.title}</div>
+                          <p className="mt-0.5 text-xs text-muted">{ins.message}</p>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : analysis.outflows.fixedItems.length === 0 ? (
+                <p className="py-6 text-center text-xs text-muted">
+                  Nenhuma conta fixa cadastrada no Perfil ou em Lançamentos.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <ul className="space-y-2.5">
+                    {analysis.outflows.fixedItems.map((item) => {
+                      const cat = categoryMeta(item.category, categories)
+                      const pct = analysis.outflows.fixedMonthlyTotal > 0 ? (item.amount / analysis.outflows.fixedMonthlyTotal) * 100 : 0
+                      return (
+                        <li key={`${item.origin}-${item.id}`} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: cat.color }} />
+                              <span className="truncate font-medium text-ink">{item.name}</span>
+                              <span className="text-[10px] text-muted">{item.origin === 'transaction' ? 'Lançamento' : 'Perfil'}</span>
+                            </span>
+                            <span className="money shrink-0 font-medium text-ink">{formatBRL(item.amount)}</span>
+                          </div>
+                          <div className="h-1 overflow-hidden rounded-full bg-elevated">
+                            <div className="h-full rounded-full" style={{ width: `${pct}%`, background: cat.color }} />
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  <div className="space-y-1 border-t border-line pt-2.5 text-xs text-muted">
+                    <div className="flex justify-between">
+                      <span>Parcelas ativas</span>
+                      <span className="money text-ink">{formatBRL(analysis.outflows.activeInstallments)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Média variável</span>
+                      <span className="money text-ink">{formatBRL(analysis.outflows.variableAvg)}</span>
+                    </div>
                   </div>
                 </div>
-              )
-            })}
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      {/* Modal: Novo / Editar Aporte */}
+      <Modal
+        open={entryModal}
+        onClose={() => setEntryModal(false)}
+        title={editingEntry ? 'Editar movimento' : 'Novo movimento na reserva'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEntryModal(false)}>Cancelar</Button>
+            <Button disabled={!(Number(entryAmount) > 0) || !entryDate} onClick={submitEntry}>
+              {editingEntry ? 'Salvar alterações' : entryType === 'deposit' ? 'Confirmar aporte' : 'Confirmar resgate'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex rounded-xl border border-line bg-elevated p-0.5 text-sm">
+            {([['deposit', 'Aporte (guardar)'], ['withdraw', 'Resgate (retirar)']] as [ReserveEntryType, string][]).map(([t, lbl]) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setEntryType(t)}
+                className={cn(
+                  'flex-1 rounded-[10px] py-2 font-medium transition',
+                  entryType === t ? (t === 'deposit' ? 'bg-pos/20 text-pos' : 'bg-neg/20 text-neg') : 'text-muted',
+                )}
+              >
+                {lbl}
+              </button>
+            ))}
           </div>
-        </Card>
-      </section>
+
+          {entryType === 'deposit' && (
+            <div className="flex flex-wrap gap-1.5">
+              {[200, 500, 1000].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEntryAmount(String(v))}
+                  className="money rounded-full border border-line bg-elevated px-3 py-1 text-xs text-ink transition hover:border-gold/50"
+                >
+                  + {formatBRL(v)}
+                </button>
+              ))}
+              {analysis.safeDeposit > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEntryAmount(String(analysis.safeDeposit))}
+                  className="money rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold transition hover:bg-gold/20"
+                >
+                  Seguro: {formatBRL(analysis.safeDeposit)}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Valor"
+              money
+              autoFocus
+              value={entryAmount}
+              onChange={(e) => setEntryAmount(e.target.value)}
+            />
+            <DatePicker label="Data do lançamento" value={entryDate} onChange={setEntryDate} />
+          </div>
+
+          <Input
+            label="Descrição (opcional)"
+            value={entryNote}
+            onChange={(e) => setEntryNote(e.target.value)}
+            placeholder="Ex.: Aporte do salário, 13º, CDB liquidez diária…"
+          />
+
+          <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
+            <span className="text-muted">Novo saldo da reserva</span>
+            <span className="money text-sm font-semibold text-gold">{formatBRL(previewBalance)}</span>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal: Ajustar Meta & Saldo */}
+      <Modal
+        open={goalModal}
+        onClose={() => setGoalModal(false)}
+        title="Ajustar meta da reserva"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setGoalModal(false)}>Cancelar</Button>
+            <Button onClick={saveGoalModal}>Salvar</Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            label="Meta desejada"
+            money
+            autoFocus
+            value={draftGoal || ''}
+            onChange={(e) => setDraftGoal(Math.max(0, Number(e.target.value) || 0))}
+          />
+
+          {analysis.monthlyBaseCost > 0 && (
+            <div>
+              <span className="mb-1.5 block text-xs text-muted">Calcular automaticamente pela base ({formatBRL(analysis.monthlyBaseCost)}/mês):</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { m: 3, lbl: '3 meses' },
+                  { m: 6, lbl: '6 meses (ideal)' },
+                  { m: 12, lbl: '12 meses' },
+                ].map((opt) => {
+                  const val = Math.round(analysis.monthlyBaseCost * opt.m)
+                  const active = Math.abs(draftGoal - val) < 1
+                  return (
+                    <button
+                      key={opt.m}
+                      type="button"
+                      onClick={() => setDraftGoal(val)}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-xs transition',
+                        active ? 'border-gold bg-gold/15 text-gold' : 'border-line bg-elevated text-muted hover:text-ink',
+                      )}
+                    >
+                      {opt.lbl} · <span className="money">{formatBRL(val)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <Input
+            label="Saldo atual acumulado"
+            money
+            value={draftCurrent || ''}
+            onChange={(e) => setDraftCurrent(Math.max(0, Number(e.target.value) || 0))}
+            hint="Use para conciliar seu saldo inicial antes dos próximos aportes."
+          />
+        </div>
+      </Modal>
     </>
   )
 }

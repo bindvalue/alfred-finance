@@ -174,3 +174,15 @@ export interface OpenFinanceState {
   imported: ExternalTransaction[]
   lastSync?: string
 }
+
+/* ---------- Extrato da Reserva (Pé de Meia) ---------- */
+export type ReserveEntryType = 'deposit' | 'withdraw'
+
+export interface ReserveEntry {
+  id: string
+  type: ReserveEntryType
+  amount: number
+  date: string // YYYY-MM-DD
+  note: string
+  createdAt: string
+}

@@ -1,6 +1,6 @@
 -- Verificação pós-migrations. Rode no SQL Editor. Resultado esperado descrito em cada bloco.
 
--- 1) Todas as tabelas devem aparecer com rls_enabled = true (9 tabelas; total 10 com a view se incluir)
+-- 1) Todas as tabelas devem aparecer com rls_enabled = true (10 tabelas)
 select c.relname as tabela, c.relrowsecurity as rls_enabled
 from pg_class c join pg_namespace n on n.oid = c.relnamespace
 where n.nspname = 'public' and c.relkind = 'r'
