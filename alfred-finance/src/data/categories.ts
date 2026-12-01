@@ -1,8 +1,9 @@
 import type { CategoryId, CategoryMeta, PaymentMethod, Recurrence, TxStatus } from '@/types'
 
 export const CATEGORY_COLORS: string[] = [
-  '#d4af5a', '#50c882', '#e8aa46', '#6c9bd1', '#a784d6', '#6cc3c0',
-  '#e07d6c', '#d67fa3', '#8aa0d8', '#c98a5e', '#7dd3a8', '#9a9aa2',
+  '#F59E0B', '#D4AF5A', '#E8AA46', '#EF4444', '#E07D6C', '#F43F5E', '#D67FA3', '#EC4899',
+  '#A784D6', '#8B5CF6', '#6366F1', '#8AA0D8', '#3B82F6', '#6C9BD1', '#06B6D4', '#6CC3C0',
+  '#10B981', '#50C882', '#7DD3A8', '#84CC16', '#C98A5E', '#A16207', '#9A9AA2', '#64748B',
 ]
 
 export const DEFAULT_CATEGORIES: CategoryMeta[] = [

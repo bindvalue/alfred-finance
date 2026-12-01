@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
+import { ColorPicker } from '@/components/ui/ColorPicker'
+import { Input, fieldClass } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
-import { CATEGORY_COLORS, DEFAULT_CATEGORIES } from '@/data/categories'
+import { CATEGORY_COLORS } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import type { CategoryMeta, TxType } from '@/types'
 import { cn } from '@/utils/cn'
@@ -17,16 +18,24 @@ interface Props {
 }
 
 export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', onCreated }: Props) {
-  const { customCategories, addCategory, removeCategory } = useFinance()
+  const { categories, customCategories, addCategory, updateCategory, removeCategory } = useFinance()
   const [label, setLabel] = useState('')
   const [kind, setKind] = useState<TxType>(defaultKind)
   const [color, setColor] = useState(CATEGORY_COLORS[0])
+
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editLabel, setEditLabel] = useState('')
+  const [editColor, setEditColor] = useState(CATEGORY_COLORS[0])
+  const [editKind, setEditKind] = useState<TxType>('expense')
+
+  const defaultList = categories.filter((c) => !c.custom)
 
   useEffect(() => {
     if (!open) return
     setKind(defaultKind)
     setLabel('')
     setColor(CATEGORY_COLORS[customCategories.length % CATEGORY_COLORS.length])
+    setEditingId(null)
   }, [open, defaultKind, customCategories.length])
 
   const submit = (e: FormEvent) => {
@@ -36,6 +45,135 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
     setLabel('')
     onCreated?.(created)
     if (onCreated) onClose()
+  }
+
+  const startEdit = (cat: CategoryMeta) => {
+    setEditingId(cat.id)
+    setEditLabel(cat.label)
+    setEditColor(cat.color)
+    setEditKind(cat.kind)
+  }
+
+  const saveEdit = (cat: CategoryMeta) => {
+    if (!editLabel.trim()) return
+    updateCategory({
+      ...cat,
+      label: editLabel.trim(),
+      color: editColor,
+      kind: cat.custom ? editKind : cat.kind,
+    })
+    setEditingId(null)
+  }
+
+  const renderRow = (c: CategoryMeta) => {
+    const isEditing = editingId === c.id
+    if (isEditing) {
+      return (
+        <li key={c.id} className="space-y-2 bg-elevated/50 px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <ColorPicker
+              compact
+              aria-label={`Cor de ${c.label}`}
+              value={editColor}
+              onChange={setEditColor}
+            />
+            <input
+              autoFocus
+              value={editLabel}
+              onChange={(e) => setEditLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); saveEdit(c) }
+                if (e.key === 'Escape') { e.nativeEvent.stopPropagation(); setEditingId(null) }
+              }}
+              className={cn(fieldClass, 'h-8 flex-1 rounded-lg px-2.5 text-sm')}
+              placeholder="Nome da categoria"
+            />
+            <button
+              type="button"
+              aria-label="Salvar categoria"
+              disabled={!editLabel.trim()}
+              onClick={() => saveEdit(c)}
+              className="rounded-lg bg-pos/15 p-1.5 text-pos hover:bg-pos/25 disabled:opacity-40"
+            >
+              <Check size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label="Cancelar edição"
+              onClick={() => setEditingId(null)}
+              className="rounded-lg p-1.5 text-muted hover:bg-line/50 hover:text-ink"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          {c.custom && (
+            <div className="flex rounded-lg border border-line bg-surface p-0.5 text-[11px] font-medium">
+              {([['expense', 'Saída'], ['income', 'Entrada']] as [TxType, string][]).map(([t, lbl]) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setEditKind(t)}
+                  className={cn(
+                    'flex-1 rounded-md py-1 transition',
+                    editKind === t ? (t === 'income' ? 'bg-pos/20 text-pos' : 'bg-neg/20 text-neg') : 'text-muted',
+                  )}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
+        </li>
+      )
+    }
+
+    return (
+      <li key={c.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
+        <span className="flex min-w-0 items-center gap-2.5">
+          <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: c.color }} />
+          <span className="truncate font-medium">{c.label}</span>
+          {c.custom && (
+            <Badge tone={c.kind === 'income' ? 'pos' : 'neutral'}>
+              {c.kind === 'income' ? 'Entrada' : 'Saída'}
+            </Badge>
+          )}
+          {c.customized && <Badge tone="gold">Editada</Badge>}
+        </span>
+
+        <span className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            aria-label={`Editar ${c.label}`}
+            title="Editar nome e cor"
+            onClick={() => startEdit(c)}
+            className="rounded-lg p-1.5 text-muted hover:bg-elevated hover:text-ink"
+          >
+            <Pencil size={14} />
+          </button>
+          {c.custom ? (
+            <button
+              type="button"
+              aria-label={`Excluir ${c.label}`}
+              title="Excluir categoria"
+              onClick={() => removeCategory(c.id)}
+              className="rounded-lg p-1.5 text-muted hover:bg-neg/15 hover:text-neg"
+            >
+              <Trash2 size={14} />
+            </button>
+          ) : c.customized ? (
+            <button
+              type="button"
+              aria-label={`Restaurar ${c.label}`}
+              title="Restaurar padrão"
+              onClick={() => removeCategory(c.id)}
+              className="rounded-lg p-1.5 text-muted hover:bg-gold/15 hover:text-gold"
+            >
+              <RotateCcw size={14} />
+            </button>
+          ) : null}
+        </span>
+      </li>
+    )
   }
 
   return (
@@ -55,21 +193,12 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
           </div>
           <Input label="Nome da categoria" value={label} onChange={(e) => setLabel(e.target.value)}
             placeholder="Ex.: Carro, Internet, Água e Luz…" autoFocus />
-          <div>
-            <span className="text-xs font-medium text-muted">Cor</span>
-            <div className="mt-1.5 flex flex-wrap gap-2">
-              {CATEGORY_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-label={`Cor ${c}`}
-                  onClick={() => setColor(c)}
-                  className={cn('h-7 w-7 rounded-full transition', color === c && 'ring-2 ring-gold ring-offset-2 ring-offset-surface scale-110')}
-                  style={{ background: c }}
-                />
-              ))}
-            </div>
-          </div>
+          <ColorPicker
+            label="Cor"
+            value={color}
+            onChange={setColor}
+            previewLabel={label.trim() || 'Nova categoria'}
+          />
           <Button type="submit" disabled={!label.trim()} className="w-full">
             <Plus size={16} />Criar categoria
           </Button>
@@ -84,38 +213,19 @@ export function CategoryManagerModal({ open, onClose, defaultKind = 'expense', o
               Nenhuma categoria customizada criada ainda.
             </p>
           ) : (
-            <ul className="divide-y divide-line rounded-xl border border-line">
-              {customCategories.map((c) => (
-                <li key={c.id} className="flex items-center justify-between px-3 py-2.5 text-sm">
-                  <span className="flex items-center gap-2.5">
-                    <span className="h-3 w-3 rounded-full" style={{ background: c.color }} />
-                    <span>{c.label}</span>
-                    <Badge tone={c.kind === 'income' ? 'pos' : 'neutral'}>
-                      {c.kind === 'income' ? 'Entrada' : 'Saída'}
-                    </Badge>
-                  </span>
-                  <button type="button" aria-label={`Excluir ${c.label}`} onClick={() => removeCategory(c.id)}
-                    className="rounded-lg p-1.5 text-muted hover:bg-neg/15 hover:text-neg">
-                    <Trash2 size={14} />
-                  </button>
-                </li>
-              ))}
+            <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+              {customCategories.map(renderRow)}
             </ul>
           )}
         </div>
 
         <div>
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-            Categorias padrão ({DEFAULT_CATEGORIES.length})
+            Categorias padrão ({defaultList.length})
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {DEFAULT_CATEGORIES.map((c) => (
-              <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated/60 px-2.5 py-1 text-xs text-muted">
-                <span className="h-2 w-2 rounded-full" style={{ background: c.color }} />
-                {c.label}
-              </span>
-            ))}
-          </div>
+          <ul className="max-h-56 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+            {defaultList.map(renderRow)}
+          </ul>
         </div>
       </div>
     </Modal>

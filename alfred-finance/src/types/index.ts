@@ -16,6 +16,7 @@ export interface CategoryMeta {
   color: string
   kind: TxType
   custom?: boolean
+  customized?: boolean
 }
 
 export interface Transaction {

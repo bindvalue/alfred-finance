@@ -21,6 +21,7 @@ interface FinanceContextValue {
   categories: CategoryMeta[]
   customCategories: CategoryMeta[]
   addCategory: (input: { label: string; color: string; kind: TxType }) => CategoryMeta
+  updateCategory: (cat: CategoryMeta) => void
   removeCategory: (id: string) => void
   filters: Filters
   setFilters: (f: Partial<Filters>) => void
@@ -72,8 +73,19 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
   const value = useMemo<FinanceContextValue | null>(() => {
     if (!data) return null
     const patch = (p: Partial<FinanceData>) => setData((d) => (d ? { ...d, ...p } : d))
-    const customCategories = data.customCategories ?? []
-    const categories = [...DEFAULT_CATEGORIES, ...customCategories]
+    const savedCustom = data.customCategories ?? []
+    const defaultIds = new Set(DEFAULT_CATEGORIES.map((d) => d.id))
+    const overrideMap = new Map(savedCustom.filter((c) => defaultIds.has(c.id)).map((c) => [c.id, c]))
+    const mergedDefaults: CategoryMeta[] = DEFAULT_CATEGORIES.map((d) => {
+      const ov = overrideMap.get(d.id)
+      return ov
+        ? { ...d, label: ov.label, color: ov.color, kind: ov.kind, custom: false, customized: true }
+        : d
+    })
+    const customCategories: CategoryMeta[] = savedCustom
+      .filter((c) => !defaultIds.has(c.id))
+      .map((c) => ({ ...c, custom: true }))
+    const categories = [...mergedDefaults, ...customCategories]
 
     return {
       profile: data.profile,
@@ -114,6 +126,18 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         setData((d) => d && { ...d, customCategories: [...d.customCategories, cat] })
         persist(repo.upsertCategory(cat))
         return cat
+      },
+      updateCategory: (cat) => {
+        const normalized: CategoryMeta = { ...cat, label: cat.label.trim() }
+        setData((d) => {
+          if (!d) return d
+          const exists = d.customCategories.some((c) => c.id === normalized.id)
+          const next = exists
+            ? d.customCategories.map((c) => (c.id === normalized.id ? normalized : c))
+            : [...d.customCategories, normalized]
+          return { ...d, customCategories: next }
+        })
+        persist(repo.upsertCategory(normalized))
       },
       removeCategory: (id) => {
         setData((d) => d && { ...d, customCategories: d.customCategories.filter((c) => c.id !== id) })
