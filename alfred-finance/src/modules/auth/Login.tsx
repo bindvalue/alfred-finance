@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AlfredLogo } from '@/components/ui/AlfredLogo'
+import { Footer } from '@/components/layout/Layout'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 
@@ -50,8 +51,8 @@ export function Login({ db }: { db: SupabaseClient }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <form onSubmit={submit} className="w-full max-w-sm animate-sheet-in space-y-5 rounded-2xl border border-line bg-surface p-7 shadow-card">
+    <div className="flex min-h-screen flex-col items-center justify-between px-4 py-8">
+      <form onSubmit={submit} className="my-auto w-full max-w-sm animate-sheet-in space-y-5 rounded-2xl border border-line bg-surface p-7 shadow-card">
         <div className="text-center">
           <AlfredLogo size="md" className="mx-auto mb-3" />
           <h1 className="font-display text-2xl">Alfred</h1>
@@ -90,6 +91,7 @@ export function Login({ db }: { db: SupabaseClient }) {
           {mode === 'in' ? 'Não tem conta? Cadastre-se' : 'Já tem conta? Entrar'}
         </button>
       </form>
+      <Footer compact className="w-full max-w-md" />
     </div>
   )
 }

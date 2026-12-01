@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ChevronUp, Gem, Landmark, LayoutDashboard, LayoutGrid, ListOrdered,
-  LogOut, Minimize2, Moon, PanelLeftClose, PanelLeftOpen, Sparkles, Sun, UserRound,
+  ChevronUp, Gem, Instagram, Landmark, LayoutDashboard, LayoutGrid, ListOrdered,
+  LogOut, Minimize2, Moon, PanelLeftClose, PanelLeftOpen, Phone, Sparkles, Sun, UserRound,
   type LucideIcon,
 } from 'lucide-react'
 import { AlfredLogo } from '@/components/ui/AlfredLogo'
@@ -361,6 +361,50 @@ export function Topbar({ title, subtitle, actions }: { title: string; subtitle?:
   )
 }
 
+export function Footer({ compact = false, className }: { compact?: boolean; className?: string }) {
+  const year = new Date().getFullYear()
+  return (
+    <footer
+      className={cn(
+        'border-t border-line/70 flex flex-col items-center justify-between gap-2.5 text-xs text-muted sm:flex-row',
+        compact ? 'mt-8 pt-4' : 'mt-12 pt-5',
+        className,
+      )}
+    >
+      <div className="text-center sm:text-left">
+        © {year} <span className="font-display text-ink">Alfred</span> · Desenvolvido por{' '}
+        <span className="font-medium text-ink">Luiz F Corsini</span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-4">
+        <a
+          href="https://instagram.com/bindvalue.dev"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 transition hover:text-gold"
+        >
+          <Instagram size={13} />
+          <span>@bindvalue.dev</span>
+        </a>
+        <a
+          href="https://wa.me/5531982363598"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="money inline-flex items-center gap-1.5 transition hover:text-gold"
+        >
+          <Phone size={13} />
+          <span>(31) 9 8236-3598</span>
+        </a>
+      </div>
+    </footer>
+  )
+}
+
 export function Container({ children }: { children: ReactNode }) {
-  return <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-5 pb-28 sm:px-8 lg:py-6 lg:pb-8">{children}</main>
+  return (
+    <main className="mx-auto flex min-h-screen w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-5 pb-28 sm:px-8 lg:py-6 lg:pb-8">
+      <div className="flex-1">{children}</div>
+      <Footer />
+    </main>
+  )
 }
