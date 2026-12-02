@@ -1,6 +1,7 @@
 import type {
   Advice, AssetClass, CategoryId, Filters, FixedExpense, InvestmentAsset, InvestmentModality,
-  Profile, ProjectionPoint, Transaction, Verdict, WishAlternative, WishInput, WishPaymentMode, WishResult,
+  Profile, ProjectionPoint, ReserveLiquidityModality, Transaction, Verdict, WishAlternative,
+  WishInput, WishPaymentMode, WishResult,
 } from '@/types'
 import { addMonths, currentMonth, dateInMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO, uid } from '@/utils/format'
 
@@ -987,19 +988,29 @@ export interface InvestmentModalityMeta {
   label: string
   shortLabel: string
   defaultYieldPct: number
+  liquidity: string
+  dailyLiquidity: boolean
   note: string
 }
 
 export const INVESTMENT_MODALITIES: InvestmentModalityMeta[] = [
-  { id: 'cdb', label: 'CDB (100% CDI)', shortLabel: 'CDB', defaultYieldPct: 0.88, note: 'Liquidez diária · IR regressivo' },
-  { id: 'tesouro_selic', label: 'Tesouro Selic', shortLabel: 'Tesouro Selic', defaultYieldPct: 0.85, note: 'Tesouro Direto · alta segurança' },
-  { id: 'tesouro_ipca', label: 'Tesouro IPCA+', shortLabel: 'Tesouro IPCA+', defaultYieldPct: 0.95, note: 'Inflação + juros reais' },
-  { id: 'lci_lca', label: 'LCI / LCA', shortLabel: 'LCI / LCA', defaultYieldPct: 0.82, note: 'Isento de IR para pessoa física' },
-  { id: 'fii', label: 'Fundos Imobiliários (FIIs)', shortLabel: 'FIIs', defaultYieldPct: 0.90, note: 'Proventos mensais · renda variável' },
-  { id: 'stocks', label: 'Ações / ETFs', shortLabel: 'Ações / ETFs', defaultYieldPct: 1.10, note: 'Longo prazo · renda variável' },
-  { id: 'savings', label: 'Poupança', shortLabel: 'Poupança', defaultYieldPct: 0.50, note: 'Liquidez imediata · isento de IR' },
-  { id: 'other', label: 'Outro investimento', shortLabel: 'Outro', defaultYieldPct: 0.85, note: 'Taxa personalizada' },
+  { id: 'cdb', label: 'CDB Liquidez Diária (100% CDI)', shortLabel: 'CDB Liquidez Diária', defaultYieldPct: 0.88, liquidity: 'Resgate imediato (D+0)', dailyLiquidity: true, note: 'Liquidez diária · proteção FGC' },
+  { id: 'tesouro_selic', label: 'Tesouro Selic (D+0 / D+1)', shortLabel: 'Tesouro Selic', defaultYieldPct: 0.85, liquidity: 'Resgate D+0 / D+1', dailyLiquidity: true, note: 'Liquidez diária · risco soberano' },
+  { id: 'savings', label: 'Poupança / Conta remunerada (D+0)', shortLabel: 'Poupança / Conta CDI', defaultYieldPct: 0.50, liquidity: 'Resgate imediato 24h', dailyLiquidity: true, note: 'Liquidez imediata · disponível 24h' },
+  { id: 'other', label: 'Fundo DI / Caixinha (liquidez diária)', shortLabel: 'Fundo DI / Caixinha', defaultYieldPct: 0.85, liquidity: 'Resgate imediato (D+0)', dailyLiquidity: true, note: 'Liquidez diária · taxa personalizada' },
+  { id: 'tesouro_ipca', label: 'Tesouro IPCA+', shortLabel: 'Tesouro IPCA+', defaultYieldPct: 0.95, liquidity: 'Longo prazo · marcação a mercado', dailyLiquidity: false, note: 'Inflação + juros reais' },
+  { id: 'lci_lca', label: 'LCI / LCA', shortLabel: 'LCI / LCA', defaultYieldPct: 0.82, liquidity: 'Carência mínima de vencimento', dailyLiquidity: false, note: 'Isento de IR para pessoa física' },
+  { id: 'fii', label: 'Fundos Imobiliários (FIIs)', shortLabel: 'FIIs', defaultYieldPct: 0.90, liquidity: 'Renda variável (D+2)', dailyLiquidity: false, note: 'Proventos mensais · renda variável' },
+  { id: 'stocks', label: 'Ações / ETFs', shortLabel: 'Ações / ETFs', defaultYieldPct: 1.10, liquidity: 'Longo prazo · renda variável', dailyLiquidity: false, note: 'Longo prazo · renda variável' },
 ]
+
+export const RESERVE_LIQUID_MODALITIES: InvestmentModalityMeta[] = INVESTMENT_MODALITIES.filter((m) => m.dailyLiquidity)
+
+export const isDailyLiquidityModality = (id?: InvestmentModality): id is ReserveLiquidityModality =>
+  Boolean(id && RESERVE_LIQUID_MODALITIES.some((m) => m.id === id))
+
+export const toSafeReserveModality = (id?: InvestmentModality): ReserveLiquidityModality =>
+  isDailyLiquidityModality(id) ? id : 'cdb'
 
 export type ReserveBasis = 'fixed' | 'fixed_installments' | 'full'
 
@@ -1230,6 +1241,24 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
         monthsCovered >= 6
           ? `Sua reserva de ${formatBRL(current)} já garante pelo menos 6 meses de tranquilidade (${formatBRL(monthlyBaseCost)}/mês).`
           : `Com ${formatBRL(monthlyBaseCost)}/mês nessa base, a referência ideal de 6 meses equivale a ${formatBRL(monthlyBaseCost * 6)}.`,
+    })
+  }
+
+  if (profile.reserveModality && !isDailyLiquidityModality(profile.reserveModality)) {
+    insights.push({
+      id: 'daily-liquidity',
+      level: 'warning',
+      title: 'Prefira liquidez diária na reserva de emergência',
+      message:
+        'A modalidade anterior tinha carência ou volatilidade. Direcione novos aportes para CDB 100% CDI, Tesouro Selic ou Fundo DI/Caixinha (D+0/D+1) para cobrir imprevistos; ativos de longo prazo ficam na Carteira de investimentos.',
+    })
+  } else {
+    insights.push({
+      id: 'daily-liquidity',
+      level: 'info',
+      title: 'Reserva protegida em liquidez diária',
+      message:
+        'Aporte no Pé de meia somente em investimentos com resgate rápido (D+0/D+1) para imprevistos sem perda de capital. Ativos de longo prazo devem ficar na Carteira de investimentos.',
     })
   }
 

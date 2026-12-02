@@ -50,6 +50,8 @@ export type InvestmentModality =
   | 'cdb' | 'tesouro_selic' | 'tesouro_ipca' | 'lci_lca'
   | 'fii' | 'stocks' | 'savings' | 'other'
 
+export type ReserveLiquidityModality = 'cdb' | 'tesouro_selic' | 'savings' | 'other'
+
 export interface Profile {
   name: string
   monthlyIncome: number
@@ -265,6 +267,7 @@ export interface ReserveEntry {
   amount: number
   date: string // YYYY-MM-DD
   note: string
+  modality?: ReserveLiquidityModality
   source?: TxSource
   externalId?: string
   accountId?: string

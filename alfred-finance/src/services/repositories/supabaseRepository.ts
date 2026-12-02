@@ -3,7 +3,7 @@ import { emptyOpenFinance } from '@/services/openFinanceService'
 import type {
   AssetClass, CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, InvestmentAsset,
   InvestmentModality, InvestmentMovement, InvestmentMovementType, Profile, ReserveEntry,
-  Transaction, TxSource, TxType, WishSimulation,
+  ReserveLiquidityModality, Transaction, TxSource, TxType, WishSimulation,
 } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
@@ -109,6 +109,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         amount: Number(r.amount),
         date: r.date,
         note: r.note ?? '',
+        modality: (r.modality ?? undefined) as ReserveLiquidityModality | undefined,
         source: (r.source ?? 'manual') as TxSource,
         externalId: r.external_id ?? undefined,
         accountId: r.account_id ?? undefined,
@@ -228,7 +229,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
     async upsertReserveEntry(e) {
       fail((await db.from('reserve_entries').upsert({
         id: e.id, user_id: userId, type: e.type, amount: e.amount, date: e.date, note: e.note,
-        source: e.source ?? 'manual', external_id: e.externalId ?? null, account_id: e.accountId ?? null,
+        modality: e.modality ?? null, source: e.source ?? 'manual', external_id: e.externalId ?? null, account_id: e.accountId ?? null,
       })).error)
     },
 

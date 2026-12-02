@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertOctagon, AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2,
-  Info, Landmark, MoreHorizontal, Pencil, PiggyBank, Plus, SlidersHorizontal, Trash2,
+  Info, Landmark, MoreHorizontal, Pencil, PiggyBank, Plus, ShieldCheck, SlidersHorizontal, Trash2,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
@@ -16,9 +16,9 @@ import { ReserveChart } from '@/components/charts/Charts'
 import { categoryMeta } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import {
-  analyzeReserve, INVESTMENT_MODALITIES, type ReserveBasis, type ReserveInsight,
+  analyzeReserve, RESERVE_LIQUID_MODALITIES, toSafeReserveModality, type ReserveBasis, type ReserveInsight,
 } from '@/services/financeEngine'
-import type { InvestmentModality, ReserveEntry, ReserveEntryType } from '@/types'
+import type { ReserveEntry, ReserveEntryType, ReserveLiquidityModality } from '@/types'
 import { formatBRL, formatDate, formatPct, todayISO } from '@/utils/format'
 import { cn } from '@/utils/cn'
 
@@ -46,7 +46,7 @@ export function Reserves() {
   const [sideTab, setSideTab] = useState<'insights' | 'fixed'>('insights')
   const [basis, setBasis] = useState<ReserveBasis>('fixed')
   const [targetMonths, setTargetMonths] = useState(12)
-  const [modality, setModality] = useState<InvestmentModality>(profile.reserveModality ?? 'cdb')
+  const [modality, setModality] = useState<ReserveLiquidityModality>(toSafeReserveModality(profile.reserveModality))
   const [monthlyYieldPct, setMonthlyYieldPct] = useState<number>(profile.reserveYieldPct ?? 0.88)
   const [monthlyContribution, setMonthlyContribution] = useState<number>(profile.reserveMonthlyContribution ?? 0)
 
@@ -54,6 +54,7 @@ export function Reserves() {
   const [entryModal, setEntryModal] = useState(false)
   const [editingEntry, setEditingEntry] = useState<ReserveEntry | null>(null)
   const [entryType, setEntryType] = useState<ReserveEntryType>('deposit')
+  const [entryModality, setEntryModality] = useState<ReserveLiquidityModality>(toSafeReserveModality(profile.reserveModality))
   const [entryAmount, setEntryAmount] = useState('')
   const [entryDate, setEntryDate] = useState(todayISO())
   const [entryNote, setEntryNote] = useState('')
@@ -63,12 +64,12 @@ export function Reserves() {
   const [draftGoal, setDraftGoal] = useState(profile.reserveGoal)
   const [draftCurrent, setDraftCurrent] = useState(profile.reserveCurrent)
   const [draftContribution, setDraftContribution] = useState(profile.reserveMonthlyContribution ?? 0)
-  const [draftModality, setDraftModality] = useState<InvestmentModality>(profile.reserveModality ?? 'cdb')
+  const [draftModality, setDraftModality] = useState<ReserveLiquidityModality>(toSafeReserveModality(profile.reserveModality))
   const [draftYieldPct, setDraftYieldPct] = useState<number>(profile.reserveYieldPct ?? 0.88)
   const [recordBalanceDiff, setRecordBalanceDiff] = useState(true)
 
   useEffect(() => {
-    setModality(profile.reserveModality ?? 'cdb')
+    setModality(toSafeReserveModality(profile.reserveModality))
     setMonthlyYieldPct(profile.reserveYieldPct ?? 0.88)
     setMonthlyContribution(profile.reserveMonthlyContribution ?? 0)
   }, [profile.reserveModality, profile.reserveYieldPct, profile.reserveMonthlyContribution])
@@ -110,13 +111,14 @@ export function Reserves() {
   const ledgerNet = Math.max(0, Math.round((totals.deposited - totals.withdrawn) * 100) / 100)
   const ledgerDiff = Math.round((profile.reserveCurrent - ledgerNet) * 100) / 100
 
-  const modMeta = INVESTMENT_MODALITIES.find((m) => m.id === modality) ?? INVESTMENT_MODALITIES[0]
-  const draftModMeta = INVESTMENT_MODALITIES.find((m) => m.id === draftModality) ?? INVESTMENT_MODALITIES[0]
+  const modMeta = RESERVE_LIQUID_MODALITIES.find((m) => m.id === modality) ?? RESERVE_LIQUID_MODALITIES[0]
+  const draftModMeta = RESERVE_LIQUID_MODALITIES.find((m) => m.id === draftModality) ?? RESERVE_LIQUID_MODALITIES[0]
+  const entryModMeta = RESERVE_LIQUID_MODALITIES.find((m) => m.id === entryModality) ?? RESERVE_LIQUID_MODALITIES[0]
   const coverStr = analysis.monthsCovered.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const yieldStr = monthlyYieldPct.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   const simDirty =
-    modality !== (profile.reserveModality ?? 'cdb') ||
+    modality !== toSafeReserveModality(profile.reserveModality) ||
     Math.abs(monthlyYieldPct - (profile.reserveYieldPct ?? 0.88)) > 0.001 ||
     Math.abs(monthlyContribution - (profile.reserveMonthlyContribution ?? 0)) > 0.01
 
@@ -133,7 +135,7 @@ export function Reserves() {
     setDraftGoal(profile.reserveGoal)
     setDraftCurrent(profile.reserveCurrent)
     setDraftContribution(profile.reserveMonthlyContribution ?? 0)
-    setDraftModality(profile.reserveModality ?? 'cdb')
+    setDraftModality(toSafeReserveModality(profile.reserveModality))
     setDraftYieldPct(profile.reserveYieldPct ?? 0.88)
     setRecordBalanceDiff(true)
     setGoalModal(true)
@@ -172,21 +174,22 @@ export function Reserves() {
     setGoalModal(false)
   }
 
-  const onSimModalityChange = (nextId: InvestmentModality) => {
+  const onSimModalityChange = (nextId: ReserveLiquidityModality) => {
     setModality(nextId)
-    const found = INVESTMENT_MODALITIES.find((m) => m.id === nextId)
+    const found = RESERVE_LIQUID_MODALITIES.find((m) => m.id === nextId)
     if (found) setMonthlyYieldPct(found.defaultYieldPct)
   }
 
-  const onDraftModalityChange = (nextId: InvestmentModality) => {
+  const onDraftModalityChange = (nextId: ReserveLiquidityModality) => {
     setDraftModality(nextId)
-    const found = INVESTMENT_MODALITIES.find((m) => m.id === nextId)
+    const found = RESERVE_LIQUID_MODALITIES.find((m) => m.id === nextId)
     if (found) setDraftYieldPct(found.defaultYieldPct)
   }
 
   const openNewEntry = (defaultType: ReserveEntryType = 'deposit') => {
     setEditingEntry(null)
     setEntryType(defaultType)
+    setEntryModality(modality)
     setEntryAmount('')
     setEntryDate(todayISO())
     setEntryNote('')
@@ -196,6 +199,7 @@ export function Reserves() {
   const openEditEntry = (entry: ReserveEntry) => {
     setEditingEntry(entry)
     setEntryType(entry.type)
+    setEntryModality(entry.modality ?? modality)
     setEntryAmount(String(entry.amount))
     setEntryDate(entry.date)
     setEntryNote(entry.note)
@@ -205,10 +209,24 @@ export function Reserves() {
   const submitEntry = () => {
     const amt = Number(entryAmount)
     if (!amt || amt <= 0 || !entryDate) return
+    const nextModality = entryType === 'deposit' ? entryModality : editingEntry?.modality
     if (editingEntry) {
-      updateReserveEntry({ ...editingEntry, type: entryType, amount: amt, date: entryDate, note: entryNote })
+      updateReserveEntry({
+        ...editingEntry,
+        type: entryType,
+        amount: amt,
+        date: entryDate,
+        note: entryNote,
+        modality: nextModality,
+      })
     } else {
-      addReserveEntry({ type: entryType, amount: amt, date: entryDate, note: entryNote })
+      addReserveEntry({
+        type: entryType,
+        amount: amt,
+        date: entryDate,
+        note: entryNote,
+        modality: nextModality,
+      })
     }
     setEntryModal(false)
   }
@@ -390,6 +408,14 @@ export function Reserves() {
             }
           />
 
+          <div className="mx-5 mt-3 flex items-start gap-2.5 rounded-2xl border border-gold/25 bg-gold/5 px-3.5 py-2.5 text-xs">
+            <ShieldCheck size={16} className="mt-0.5 shrink-0 text-gold" />
+            <p className="text-muted">
+              <span className="font-semibold text-ink">Aportes focados em liquidez diária:</span>{' '}
+              direcione o Pé de meia apenas para aplicações com resgate imediato (D+0/D+1), como CDB 100% CDI, Tesouro Selic ou Fundo DI/Caixinha, garantindo acesso rápido em imprevistos. Investimentos de longo prazo pertencem à Carteira.
+            </p>
+          </div>
+
           {reserveEntries.length > 0 && Math.abs(ledgerDiff) >= 0.01 && (
             <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/30 bg-warn/10 p-3.5">
               <div className="min-w-0 flex-1">
@@ -431,6 +457,9 @@ export function Reserves() {
               <ul className="divide-y divide-line/60">
                 {filteredEntries.map((entry) => {
                   const isDeposit = entry.type === 'deposit'
+                  const entryModLabel = entry.modality
+                    ? RESERVE_LIQUID_MODALITIES.find((m) => m.id === entry.modality)?.shortLabel
+                    : undefined
                   return (
                     <li key={entry.id} className="flex items-center gap-3.5 px-5 py-3.5 transition hover:bg-elevated/40">
                       <div
@@ -455,6 +484,7 @@ export function Reserves() {
                         </div>
                         <div className="mt-0.5 text-xs text-muted">
                           {formatDate(entry.date)} · {isDeposit ? 'Aporte' : 'Resgate'}
+                          {entryModLabel ? ` · ${entryModLabel}` : ''}
                         </div>
                       </div>
 
@@ -527,10 +557,10 @@ export function Reserves() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Select
-                  label="Modalidade"
+                  label="Modalidade (liquidez diária)"
                   value={modality}
-                  onChange={(v) => onSimModalityChange(v as InvestmentModality)}
-                  options={INVESTMENT_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
+                  onChange={(v) => onSimModalityChange(v as ReserveLiquidityModality)}
+                  options={RESERVE_LIQUID_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
                 />
                 <Input
                   label="Juros ao mês"
@@ -729,26 +759,43 @@ export function Reserves() {
           </div>
 
           {entryType === 'deposit' ? (
-            <div className="flex flex-wrap gap-1.5">
-              {analysis.plannedContribution > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setEntryAmount(String(analysis.plannedContribution))}
-                  className="money rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold transition hover:bg-gold/20"
-                >
-                  Meta mensal: {formatBRL(analysis.plannedContribution)}
-                </button>
-              )}
-              {[200, 500, 1000].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setEntryAmount(String(v))}
-                  className="money rounded-full border border-line bg-elevated px-3 py-1 text-xs text-ink transition hover:border-gold/50"
-                >
-                  + {formatBRL(v)}
-                </button>
-              ))}
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <Select
+                  label="Tipo de investimento (liquidez diária)"
+                  value={entryModality}
+                  onChange={(v) => setEntryModality(v as ReserveLiquidityModality)}
+                  options={RESERVE_LIQUID_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
+                />
+                <div className="flex items-start gap-2 rounded-xl border border-pos/25 bg-pos/10 px-3 py-2 text-xs">
+                  <ShieldCheck size={14} className="mt-0.5 shrink-0 text-pos" />
+                  <span className="text-muted">
+                    Somente opções de alta liquidez (<span className="font-medium text-ink">{entryModMeta.liquidity}</span>) são exibidas no Pé de meia para cobrir imprevistos. Para ações, FIIs ou longo prazo, use <span className="font-medium text-ink">Investimentos</span>.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {analysis.plannedContribution > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setEntryAmount(String(analysis.plannedContribution))}
+                    className="money rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold transition hover:bg-gold/20"
+                  >
+                    Meta mensal: {formatBRL(analysis.plannedContribution)}
+                  </button>
+                )}
+                {[200, 500, 1000].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setEntryAmount(String(v))}
+                    className="money rounded-full border border-line bg-elevated px-3 py-1 text-xs text-ink transition hover:border-gold/50"
+                  >
+                    + {formatBRL(v)}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <div className="space-y-2">
@@ -797,7 +844,7 @@ export function Reserves() {
             label="Descrição (opcional)"
             value={entryNote}
             onChange={(e) => setEntryNote(e.target.value)}
-            placeholder={entryType === 'withdraw' ? 'Ex.: Imprevisto, revisão do carro…' : `Ex.: Aporte ${modMeta.shortLabel}, 13º, rendimento…`}
+            placeholder={entryType === 'withdraw' ? 'Ex.: Imprevisto, revisão do carro…' : `Ex.: Aporte ${entryModMeta.shortLabel}, 13º, rendimento…`}
           />
 
           <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
@@ -903,10 +950,10 @@ export function Reserves() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select
-              label="Modalidade de investimento"
+              label="Modalidade de liquidez diária"
               value={draftModality}
-              onChange={(v) => onDraftModalityChange(v as InvestmentModality)}
-              options={INVESTMENT_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
+              onChange={(v) => onDraftModalityChange(v as ReserveLiquidityModality)}
+              options={RESERVE_LIQUID_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
             />
             <Input
               label="Rendimento mensal"
@@ -917,7 +964,7 @@ export function Reserves() {
               suffix="% a.m."
               value={draftYieldPct}
               onChange={(e) => setDraftYieldPct(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
-              hint={`${draftModMeta.note} · ~${formatPct(draftPreview.growth.annualYieldPct, 1)} a.a.`}
+              hint={`${draftModMeta.liquidity} · ${draftModMeta.note} · ~${formatPct(draftPreview.growth.annualYieldPct, 1)} a.a.`}
             />
           </div>
 
