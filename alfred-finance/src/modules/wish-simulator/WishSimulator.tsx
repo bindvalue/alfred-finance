@@ -919,11 +919,11 @@ export function WishSimulator() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {r.alternatives.map((a) => (
               <Card key={a.title} className="flex flex-col p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-semibold leading-snug">{a.title}</span>
-                  <Badge tone={VERDICT[a.verdict].tone}>{VERDICT[a.verdict].label}</Badge>
-                </div>
-                <p className="mt-1 text-xs text-muted">{a.description}</p>
+                <Badge tone={VERDICT[a.verdict].tone} className="self-start">
+                  {VERDICT[a.verdict].label}
+                </Badge>
+                <div className="mt-2 text-sm font-semibold leading-snug text-ink">{a.title}</div>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{a.description}</p>
                 <dl className="mt-3 flex-1 space-y-1.5 border-t border-line/60 pt-2.5 text-xs">
                   <Row k="Saída inicial" v={formatBRL(a.upfrontNeeded)} />
                   <Row
@@ -932,9 +932,9 @@ export function WishSimulator() {
                   />
                   <Row k="Total" v={formatBRL(a.totalPaid)} />
                   {Math.abs(a.savingsVsCurrent) >= 1 && (
-                    <div className="flex justify-between">
-                      <dt className="text-muted">Diferença</dt>
-                      <dd className={cn('money font-medium', a.savingsVsCurrent > 0 ? 'text-pos' : 'text-warn')}>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="shrink-0 whitespace-nowrap text-muted">Diferença</dt>
+                      <dd className={cn('money whitespace-nowrap text-right font-medium', a.savingsVsCurrent > 0 ? 'text-pos' : 'text-warn')}>
                         {a.savingsVsCurrent > 0
                           ? `-${formatBRL(a.savingsVsCurrent)}`
                           : `+${formatBRL(-a.savingsVsCurrent)}`}
@@ -960,9 +960,9 @@ export function WishSimulator() {
 }
 
 const Row = ({ k, v }: { k: string; v: string }) => (
-  <div className="flex justify-between gap-2">
-    <dt className="text-muted">{k}</dt>
-    <dd className="money text-right text-ink">{v}</dd>
+  <div className="flex items-baseline justify-between gap-2">
+    <dt className="shrink-0 whitespace-nowrap text-muted">{k}</dt>
+    <dd className="money whitespace-nowrap text-right text-ink">{v}</dd>
   </div>
 )
 
