@@ -128,8 +128,8 @@ function FixedExpenses({
     if (!name.trim() || !(val > 0)) return
     patch({
       fixedExpenses: [
-        ...draft.fixedExpenses,
         { id: uid(), name: name.trim(), amount: val, category: cat, dueDay: clampDay(dueDay) },
+        ...draft.fixedExpenses,
       ],
     })
     setName('')
@@ -170,8 +170,54 @@ function FixedExpenses({
           </div>
         }
       />
+      <div
+        className={cn(
+          'grid grid-cols-1 items-end gap-3 p-5 sm:grid-cols-[1fr_140px_100px_175px_auto]',
+          draft.fixedExpenses.length > 0 && 'border-b border-line bg-elevated/25',
+        )}
+      >
+        <Input
+          label="Nova despesa fixa"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+          placeholder="Ex.: Spotify, Plano de telefone…"
+        />
+        <Input
+          label="Valor"
+          money
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+        />
+        <Input
+          label="Vencimento"
+          type="number"
+          min={1}
+          max={31}
+          suffix="dia"
+          value={dueDay}
+          onChange={(e) => setDueDay(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+        />
+        <Select
+          label="Categoria"
+          value={cat}
+          onChange={(v) => setCat(v as CategoryId)}
+          options={expenseCats.map((c) => ({ value: c.id, label: c.label, color: c.color }))}
+          footer={(close) => (
+            <button type="button" onClick={() => { close(); onOpenNewCategory((created) => setCat(created.id)) }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-gold hover:bg-gold/10">
+              <Plus size={14} />Nova categoria
+            </button>
+          )}
+        />
+        <Button variant="secondary" disabled={!name.trim() || !(Number(amount) > 0)} onClick={add}>
+          <Plus size={16} />Adicionar
+        </Button>
+      </div>
       {draft.fixedExpenses.length > 0 && (
-        <ul className="divide-y divide-line px-5 pt-2">
+        <ul className="divide-y divide-line px-5">
           {draft.fixedExpenses.map((f) => {
             const meta = categoryMeta(f.category, categories)
             if (editingId === f.id) {
@@ -278,47 +324,6 @@ function FixedExpenses({
           })}
         </ul>
       )}
-      <div className="grid grid-cols-1 items-end gap-3 p-5 sm:grid-cols-[1fr_140px_100px_175px_auto]">
-        <Input
-          label="Nova despesa fixa"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && add()}
-          placeholder="Ex.: Spotify, Plano de telefone…"
-        />
-        <Input
-          label="Valor"
-          money
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && add()}
-        />
-        <Input
-          label="Vencimento"
-          type="number"
-          min={1}
-          max={31}
-          suffix="dia"
-          value={dueDay}
-          onChange={(e) => setDueDay(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && add()}
-        />
-        <Select
-          label="Categoria"
-          value={cat}
-          onChange={(v) => setCat(v as CategoryId)}
-          options={expenseCats.map((c) => ({ value: c.id, label: c.label, color: c.color }))}
-          footer={(close) => (
-            <button type="button" onClick={() => { close(); onOpenNewCategory((created) => setCat(created.id)) }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-gold hover:bg-gold/10">
-              <Plus size={14} />Nova categoria
-            </button>
-          )}
-        />
-        <Button variant="secondary" disabled={!name.trim() || !(Number(amount) > 0)} onClick={add}>
-          <Plus size={16} />Adicionar
-        </Button>
-      </div>
     </Card>
   )
 }
