@@ -46,6 +46,10 @@ export interface FixedExpense {
   dueDay?: number // dia de vencimento (1–31, padrão 10)
 }
 
+export type InvestmentModality =
+  | 'cdb' | 'tesouro_selic' | 'tesouro_ipca' | 'lci_lca'
+  | 'fii' | 'stocks' | 'savings' | 'other'
+
 export interface Profile {
   name: string
   monthlyIncome: number
@@ -54,6 +58,9 @@ export interface Profile {
   estimates: Partial<Record<CategoryId, number>>
   reserveGoal: number
   reserveCurrent: number
+  reserveMonthlyContribution?: number
+  reserveModality?: InvestmentModality
+  reserveYieldPct?: number
   /** Saldo atual em conta (ponto de partida das projeções) */
   currentBalance: number
 }

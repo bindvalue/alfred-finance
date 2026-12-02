@@ -1,6 +1,6 @@
 import type {
-  Advice, CategoryId, Filters, FixedExpense, Profile, ProjectionPoint, Transaction, Verdict,
-  WishAlternative, WishInput, WishPaymentMode, WishResult,
+  Advice, CategoryId, Filters, FixedExpense, InvestmentModality, Profile, ProjectionPoint,
+  Transaction, Verdict, WishAlternative, WishInput, WishPaymentMode, WishResult,
 } from '@/types'
 import { addMonths, currentMonth, dateInMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO, uid } from '@/utils/format'
 
@@ -982,12 +982,32 @@ export function reconcileFixedExpenseTransactions(
   }
 }
 
+export interface InvestmentModalityMeta {
+  id: InvestmentModality
+  label: string
+  shortLabel: string
+  defaultYieldPct: number
+  note: string
+}
+
+export const INVESTMENT_MODALITIES: InvestmentModalityMeta[] = [
+  { id: 'cdb', label: 'CDB (100% CDI)', shortLabel: 'CDB', defaultYieldPct: 0.88, note: 'Liquidez diária · IR regressivo' },
+  { id: 'tesouro_selic', label: 'Tesouro Selic', shortLabel: 'Tesouro Selic', defaultYieldPct: 0.85, note: 'Tesouro Direto · alta segurança' },
+  { id: 'tesouro_ipca', label: 'Tesouro IPCA+', shortLabel: 'Tesouro IPCA+', defaultYieldPct: 0.95, note: 'Inflação + juros reais' },
+  { id: 'lci_lca', label: 'LCI / LCA', shortLabel: 'LCI / LCA', defaultYieldPct: 0.82, note: 'Isento de IR para pessoa física' },
+  { id: 'fii', label: 'Fundos Imobiliários (FIIs)', shortLabel: 'FIIs', defaultYieldPct: 0.90, note: 'Proventos mensais · renda variável' },
+  { id: 'stocks', label: 'Ações / ETFs', shortLabel: 'Ações / ETFs', defaultYieldPct: 1.10, note: 'Longo prazo · renda variável' },
+  { id: 'savings', label: 'Poupança', shortLabel: 'Poupança', defaultYieldPct: 0.50, note: 'Liquidez imediata · isento de IR' },
+  { id: 'other', label: 'Outro investimento', shortLabel: 'Outro', defaultYieldPct: 0.85, note: 'Taxa personalizada' },
+]
+
 export type ReserveBasis = 'fixed' | 'fixed_installments' | 'full'
 
 export interface ReserveOptions {
   basis: ReserveBasis
   targetMonths: number
   monthlyYieldPct: number
+  monthlyContribution?: number
   customGoal?: number
   customCurrent?: number
 }
@@ -1006,9 +1026,22 @@ export interface ReservePace {
 export interface ReserveProjectionPoint {
   month: string
   label: string
-  safeBalance: number
-  targetBalance: number
+  totalBalance: number
+  investedPrincipal: number
+  interestEarned: number
   goal: number
+}
+
+export interface ReserveGrowthSummary {
+  months: number
+  finalBalance: number
+  initialAmount: number
+  futureDeposits: number
+  totalContributed: number
+  totalInterestEarned: number
+  interestSharePct: number
+  nextMonthInterest: number
+  annualYieldPct: number
 }
 
 export interface ReserveInsight {
@@ -1029,10 +1062,15 @@ export interface ReserveAnalysis {
   freeCashflow: number
   safeDeposit: number
   safeMargin: number
+  plannedContribution: number
+  hasCustomContribution: boolean
+  plannedMonthsToGoal: number | null
+  plannedTargetMonthLabel: string | null
   requiredMonthlyForTarget: number
   verdict: 'safe' | 'tight' | 'unrealistic'
   paces: ReservePace[]
   projection: ReserveProjectionPoint[]
+  growth: ReserveGrowthSummary
   insights: ReserveInsight[]
 }
 
@@ -1040,7 +1078,7 @@ function monthsToReachGoal(current: number, goal: number, monthlyDeposit: number
   if (goal <= current) return 0
   if (monthlyDeposit <= 0 && (current <= 0 || rate <= 0)) return null
   let bal = current
-  for (let m = 1; m <= 120; m++) {
+  for (let m = 1; m <= 360; m++) {
     bal = bal * (1 + rate) + monthlyDeposit
     if (bal >= goal) return m
   }
@@ -1097,43 +1135,88 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
   const safeDeposit = safePace.monthlyDeposit
   const safeMargin = safePace.marginLeft
 
+  const customInput = Math.max(opts.monthlyContribution ?? 0, 0)
+  const hasCustomContribution = customInput > 0
+  const plannedContribution = hasCustomContribution ? customInput : safeDeposit
+  const plannedMonthsToGoal = monthsToReachGoal(current, goal, plannedContribution, rate)
+  const plannedTargetMonthLabel =
+    plannedMonthsToGoal === null ? null : monthLabel(addMonths(cm, plannedMonthsToGoal), true)
+
   const n = Math.max(1, Math.round(opts.targetMonths))
   const fvCurrent = current * Math.pow(1 + rate, n)
   const gap = Math.max(goal - fvCurrent, 0)
   const requiredMonthlyForTarget =
     gap === 0 ? 0 : rate === 0 ? gap / n : (gap * rate) / (Math.pow(1 + rate, n) - 1)
 
-  const verdict: ReserveAnalysis['verdict'] =
-    remaining === 0 || requiredMonthlyForTarget <= safeDeposit
+  const verdict: ReserveAnalysis['verdict'] = hasCustomContribution
+    ? plannedContribution <= safeDeposit
+      ? 'safe'
+      : plannedContribution <= freeCashflow
+        ? 'tight'
+        : 'unrealistic'
+    : remaining === 0 || requiredMonthlyForTarget <= safeDeposit
       ? 'safe'
       : requiredMonthlyForTarget <= freeCashflow
         ? 'tight'
         : 'unrealistic'
 
-  // Série para gráfico: mostra entre 12 e 24 meses ou até bater a meta no ritmo seguro (limite 36)
+  // Resumo exato de juros compostos no horizonte até atingir a meta (ou prazo desejado)
+  const simMonths = plannedMonthsToGoal !== null && plannedMonthsToGoal > 0 ? plannedMonthsToGoal : n
+  let simTotal = current
+  let simPrincipal = current
+  for (let i = 1; i <= simMonths; i++) {
+    simTotal = simTotal * (1 + rate) + plannedContribution
+    simPrincipal += plannedContribution
+  }
+  const finalBalance = Math.round(simTotal)
+  const futureDeposits = Math.round(plannedContribution * simMonths)
+  const totalContributed = Math.round(simPrincipal)
+  const totalInterestEarned = Math.max(Math.round(simTotal - simPrincipal), 0)
+  const interestSharePct = finalBalance > 0 ? (totalInterestEarned / finalBalance) * 100 : 0
+  const growth: ReserveGrowthSummary = {
+    months: simMonths,
+    finalBalance,
+    initialAmount: Math.round(current),
+    futureDeposits,
+    totalContributed,
+    totalInterestEarned,
+    interestSharePct,
+    nextMonthInterest: Math.round(current * rate * 100) / 100,
+    annualYieldPct: rate > 0 ? (Math.pow(1 + rate, 12) - 1) * 100 : 0,
+  }
+
+  // Série para o gráfico: compara saldo com juros compostos vs. total real aportado
   const horizon = Math.min(
-    36,
-    Math.max(12, n, safePace.monthsToGoal ? Math.min(safePace.monthsToGoal + 1, 36) : 18),
+    60,
+    Math.max(12, n, plannedMonthsToGoal && plannedMonthsToGoal > 0 ? plannedMonthsToGoal : 12),
   )
-  let safeBal = current
-  let targetBal = current
+  let chartTotal = current
+  let chartPrincipal = current
   const projection: ReserveProjectionPoint[] = [
-    { month: cm, label: 'Hoje', safeBalance: Math.round(safeBal), targetBalance: Math.round(targetBal), goal },
+    {
+      month: cm,
+      label: 'Hoje',
+      totalBalance: Math.round(chartTotal),
+      investedPrincipal: Math.round(chartPrincipal),
+      interestEarned: 0,
+      goal,
+    },
   ]
   for (let i = 1; i <= horizon; i++) {
-    safeBal = safeBal * (1 + rate) + safeDeposit
-    targetBal = targetBal * (1 + rate) + requiredMonthlyForTarget
+    chartTotal = chartTotal * (1 + rate) + plannedContribution
+    chartPrincipal += plannedContribution
     const m = addMonths(cm, i)
     projection.push({
       month: m,
       label: monthLabel(m),
-      safeBalance: Math.round(safeBal),
-      targetBalance: Math.round(targetBal),
+      totalBalance: Math.round(chartTotal),
+      investedPrincipal: Math.round(chartPrincipal),
+      interestEarned: Math.max(Math.round(chartTotal - chartPrincipal), 0),
       goal,
     })
   }
 
-  // Insights objetivos baseados nas saídas fixas e sobra real
+  // Insights objetivos baseados nas saídas fixas, aporte escolhido e juros compostos
   const insights: ReserveInsight[] = []
   const fixedShare = outflows.effectiveIncome > 0 ? (outflows.fixedMonthlyTotal / outflows.effectiveIncome) * 100 : 0
 
@@ -1150,7 +1233,18 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
     })
   }
 
-  if (freeCashflow <= 0) {
+  if (hasCustomContribution) {
+    const leftAfterPlan = freeCashflow - plannedContribution
+    insights.push({
+      id: 'planned-pace',
+      level: leftAfterPlan < 0 ? 'warning' : 'positive',
+      title: `Plano de aporte: ${formatBRL(plannedContribution)}/mês`,
+      message:
+        leftAfterPlan < 0
+          ? `Excede sua sobra livre atual (${formatBRL(freeCashflow)}/mês) em ${formatBRL(-leftAfterPlan)}/mês.`
+          : `Deixa ${formatBRL(leftAfterPlan)}/mês livres${plannedMonthsToGoal && plannedTargetMonthLabel ? ` e bate a meta em ${plannedMonthsToGoal} ${plannedMonthsToGoal === 1 ? 'mês' : 'meses'} (${plannedTargetMonthLabel})` : ''}.`,
+    })
+  } else if (freeCashflow <= 0) {
     insights.push({
       id: 'no-cashflow',
       level: 'critical',
@@ -1169,29 +1263,14 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
     })
   }
 
-  if (remaining > 0) {
-    if (verdict === 'unrealistic') {
-      insights.push({
-        id: 'target-check',
-        level: 'warning',
-        title: `Prazo de ${n} meses exige além da sobra atual`,
-        message: `Para chegar em ${formatBRL(goal)} em ${n} meses seriam necessários ${formatBRL(requiredMonthlyForTarget)}/mês, acima da sua sobra livre de ${formatBRL(freeCashflow)}/mês. Considere ampliar o prazo.`,
-      })
-    } else if (verdict === 'tight') {
-      insights.push({
-        id: 'target-check',
-        level: 'info',
-        title: `Prazo de ${n} meses é possível, porém apertado`,
-        message: `Exige ${formatBRL(requiredMonthlyForTarget)}/mês e deixa apenas ${formatBRL(Math.max(freeCashflow - requiredMonthlyForTarget, 0))}/mês de folga para imprevistos.`,
-      })
-    } else {
-      insights.push({
-        id: 'target-check',
-        level: 'positive',
-        title: `Meta em ${n} meses cabe com segurança`,
-        message: `Apenas ${formatBRL(requiredMonthlyForTarget)}/mês já bastam para bater a meta no prazo desejado sem comprometer sua margem.`,
-      })
-    }
+  if (growth.totalInterestEarned > 0) {
+    insights.push({
+      id: 'compound-interest',
+      level: 'info',
+      title: `Juros compostos: +${formatBRL(growth.totalInterestEarned)} em ${simMonths} ${simMonths === 1 ? 'mês' : 'meses'}`,
+      message:
+        `Você aporta ${formatBRL(growth.totalContributed)} do bolso e os rendimentos (${opts.monthlyYieldPct.toLocaleString('pt-BR')}% a.m.) somam ${formatPct(growth.interestSharePct, 0)} do saldo final de ${formatBRL(growth.finalBalance)}.`,
+    })
   }
 
   if (fixedShare > 60) {
@@ -1202,13 +1281,13 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
       message: `Suas contas fixas comprometem ${formatPct(fixedShare)} da renda. Manter o foco na reserva é ainda mais importante para evitar apertos.`,
     })
   } else if (opts.monthlyYieldPct > 0 && remaining > 0) {
-    const noYieldMonths = monthsToReachGoal(current, goal, safeDeposit, 0)
-    if (noYieldMonths && safePace.monthsToGoal && noYieldMonths > safePace.monthsToGoal) {
+    const noYieldMonths = monthsToReachGoal(current, goal, plannedContribution, 0)
+    if (noYieldMonths && plannedMonthsToGoal && noYieldMonths > plannedMonthsToGoal) {
       insights.push({
         id: 'yield-boost',
         level: 'info',
         title: 'Rendimento acelera sua meta',
-        message: `Com ${opts.monthlyYieldPct.toLocaleString('pt-BR')}% a.m., você alcança a meta ${noYieldMonths - safePace.monthsToGoal} ${noYieldMonths - safePace.monthsToGoal === 1 ? 'mês' : 'meses'} antes do que deixando parado sem rendimento.`,
+        message: `Com ${opts.monthlyYieldPct.toLocaleString('pt-BR')}% a.m., você alcança a meta ${noYieldMonths - plannedMonthsToGoal} ${noYieldMonths - plannedMonthsToGoal === 1 ? 'mês' : 'meses'} antes do que deixando parado sem rendimento.`,
       })
     }
   }
@@ -1224,10 +1303,15 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
     freeCashflow,
     safeDeposit,
     safeMargin,
+    plannedContribution,
+    hasCustomContribution,
+    plannedMonthsToGoal,
+    plannedTargetMonthLabel,
     requiredMonthlyForTarget,
     verdict,
     paces,
     projection,
+    growth,
     insights,
   }
 }

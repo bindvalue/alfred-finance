@@ -114,9 +114,44 @@ export function ProjectionChart({ data }: { data: ProjectionPoint[] }) {
   )
 }
 
+function ReserveTooltip({
+  active, payload, label,
+}: {
+  active?: boolean
+  payload?: { payload?: { totalBalance: number; investedPrincipal: number; interestEarned: number } }[]
+  label?: string
+}) {
+  if (!active || !payload?.length) return null
+  const pt = payload[0]?.payload
+  if (!pt) return null
+  return (
+    <div className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs shadow-card">
+      {label && <div className="mb-1.5 font-medium capitalize text-ink">{label}</div>}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-muted">Saldo com juros</span>
+          <span className="money font-semibold text-ink">{formatBRL(pt.totalBalance)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-muted">Total aportado</span>
+          <span className="money text-ink">{formatBRL(pt.investedPrincipal)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-line/60 pt-1">
+          <span className="text-muted">Juros acumulados</span>
+          <span className="money font-medium text-pos">+ {formatBRL(pt.interestEarned)}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function ReserveChart({
   data, goal, height = 220,
-}: { data: { label: string; safeBalance: number; targetBalance: number }[]; goal: number; height?: number }) {
+}: {
+  data: { label: string; totalBalance: number; investedPrincipal: number; interestEarned: number }[]
+  goal: number
+  height?: number
+}) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={data}>
@@ -129,13 +164,13 @@ export function ReserveChart({
         <CartesianGrid vertical={false} stroke="rgb(var(--line))" strokeDasharray="3 3" />
         <XAxis dataKey="label" {...axis} />
         <YAxis {...axis} tickFormatter={formatBRLCompact} width={64} />
-        <Tooltip content={<MoneyTooltip />} />
+        <Tooltip content={<ReserveTooltip />} />
         <Legend wrapperStyle={{ fontSize: 12 }} />
         {goal > 0 && (
           <ReferenceLine y={goal} stroke={GOLD} strokeDasharray="4 4" strokeOpacity={0.7} />
         )}
-        <Area dataKey="safeBalance" name="Ritmo seguro" stroke={GOLD} strokeWidth={2.5} fill="url(#reserveGrad)" />
-        <Line dataKey="targetBalance" name="Prazo desejado" stroke={POS} strokeWidth={2} strokeDasharray="5 4" dot={false} />
+        <Area dataKey="totalBalance" name="Saldo com juros" stroke={GOLD} strokeWidth={2.5} fill="url(#reserveGrad)" />
+        <Line dataKey="investedPrincipal" name="Total aportado" stroke={POS} strokeWidth={2} strokeDasharray="5 4" dot={false} />
       </ComposedChart>
     </ResponsiveContainer>
   )

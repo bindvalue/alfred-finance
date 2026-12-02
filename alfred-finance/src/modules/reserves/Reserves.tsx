@@ -11,11 +11,14 @@ import { DatePicker } from '@/components/ui/DatePicker'
 import { Dropdown } from '@/components/ui/Dropdown'
 import { Input } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
+import { Select } from '@/components/ui/Select'
 import { ReserveChart } from '@/components/charts/Charts'
 import { categoryMeta } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
-import { analyzeReserve, type ReserveBasis, type ReserveInsight } from '@/services/financeEngine'
-import type { ReserveEntry, ReserveEntryType } from '@/types'
+import {
+  analyzeReserve, INVESTMENT_MODALITIES, type ReserveBasis, type ReserveInsight,
+} from '@/services/financeEngine'
+import type { InvestmentModality, ReserveEntry, ReserveEntryType } from '@/types'
 import { formatBRL, formatDate, formatPct, todayISO } from '@/utils/format'
 import { cn } from '@/utils/cn'
 
@@ -38,12 +41,14 @@ export function Reserves() {
     reserveEntries, addReserveEntry, updateReserveEntry, removeReserveEntry,
   } = useFinance()
 
-  // Filtros e parâmetros da projeção
+  // Filtros e parâmetros da projeção (inicializados do plano salvo no Perfil)
   const [ledgerFilter, setLedgerFilter] = useState<'all' | ReserveEntryType>('all')
   const [sideTab, setSideTab] = useState<'insights' | 'fixed'>('insights')
   const [basis, setBasis] = useState<ReserveBasis>('fixed')
   const [targetMonths, setTargetMonths] = useState(12)
-  const [monthlyYieldPct, setMonthlyYieldPct] = useState(0.85)
+  const [modality, setModality] = useState<InvestmentModality>(profile.reserveModality ?? 'cdb')
+  const [monthlyYieldPct, setMonthlyYieldPct] = useState<number>(profile.reserveYieldPct ?? 0.88)
+  const [monthlyContribution, setMonthlyContribution] = useState<number>(profile.reserveMonthlyContribution ?? 0)
 
   // Modal de Aporte / Resgate
   const [entryModal, setEntryModal] = useState(false)
@@ -53,19 +58,42 @@ export function Reserves() {
   const [entryDate, setEntryDate] = useState(todayISO())
   const [entryNote, setEntryNote] = useState('')
 
-  // Modal de Meta & Saldo inicial
+  // Modal de Ajuste de Meta, Aporte Mensal & Modalidade
   const [goalModal, setGoalModal] = useState(false)
   const [draftGoal, setDraftGoal] = useState(profile.reserveGoal)
   const [draftCurrent, setDraftCurrent] = useState(profile.reserveCurrent)
+  const [draftContribution, setDraftContribution] = useState(profile.reserveMonthlyContribution ?? 0)
+  const [draftModality, setDraftModality] = useState<InvestmentModality>(profile.reserveModality ?? 'cdb')
+  const [draftYieldPct, setDraftYieldPct] = useState<number>(profile.reserveYieldPct ?? 0.88)
 
   useEffect(() => {
-    setDraftGoal(profile.reserveGoal)
-    setDraftCurrent(profile.reserveCurrent)
-  }, [profile.reserveGoal, profile.reserveCurrent])
+    setModality(profile.reserveModality ?? 'cdb')
+    setMonthlyYieldPct(profile.reserveYieldPct ?? 0.88)
+    setMonthlyContribution(profile.reserveMonthlyContribution ?? 0)
+  }, [profile.reserveModality, profile.reserveYieldPct, profile.reserveMonthlyContribution])
 
   const analysis = useMemo(
-    () => analyzeReserve(transactions, profile, { basis, targetMonths, monthlyYieldPct }),
-    [transactions, profile, basis, targetMonths, monthlyYieldPct],
+    () =>
+      analyzeReserve(transactions, profile, {
+        basis,
+        targetMonths,
+        monthlyYieldPct,
+        monthlyContribution,
+      }),
+    [transactions, profile, basis, targetMonths, monthlyYieldPct, monthlyContribution],
+  )
+
+  const draftPreview = useMemo(
+    () =>
+      analyzeReserve(transactions, profile, {
+        basis,
+        targetMonths,
+        monthlyYieldPct: draftYieldPct,
+        monthlyContribution: draftContribution,
+        customGoal: draftGoal,
+        customCurrent: draftCurrent,
+      }),
+    [transactions, profile, basis, targetMonths, draftYieldPct, draftContribution, draftGoal, draftCurrent],
   )
 
   const filteredEntries = useMemo(
@@ -79,8 +107,64 @@ export function Reserves() {
     return { deposited, withdrawn }
   }, [reserveEntries])
 
-  const safePace = analysis.paces.find((p) => p.recommended) ?? analysis.paces[1]
+  const modMeta = INVESTMENT_MODALITIES.find((m) => m.id === modality) ?? INVESTMENT_MODALITIES[0]
+  const draftModMeta = INVESTMENT_MODALITIES.find((m) => m.id === draftModality) ?? INVESTMENT_MODALITIES[0]
   const coverStr = analysis.monthsCovered.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const yieldStr = monthlyYieldPct.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+  const simDirty =
+    modality !== (profile.reserveModality ?? 'cdb') ||
+    Math.abs(monthlyYieldPct - (profile.reserveYieldPct ?? 0.88)) > 0.001 ||
+    Math.abs(monthlyContribution - (profile.reserveMonthlyContribution ?? 0)) > 0.01
+
+  const saveSimToProfile = () => {
+    setProfile({
+      ...profile,
+      reserveModality: modality,
+      reserveYieldPct: Math.max(0, monthlyYieldPct),
+      reserveMonthlyContribution: Math.max(0, monthlyContribution),
+    })
+  }
+
+  const openGoalModal = () => {
+    setDraftGoal(profile.reserveGoal)
+    setDraftCurrent(profile.reserveCurrent)
+    setDraftContribution(profile.reserveMonthlyContribution ?? 0)
+    setDraftModality(profile.reserveModality ?? 'cdb')
+    setDraftYieldPct(profile.reserveYieldPct ?? 0.88)
+    setGoalModal(true)
+  }
+
+  const saveGoalModal = () => {
+    const nextGoal = Math.max(0, draftGoal)
+    const nextCurrent = Math.max(0, draftCurrent)
+    const nextContribution = Math.max(0, draftContribution)
+    const nextYield = Math.max(0, draftYieldPct)
+    setProfile({
+      ...profile,
+      reserveGoal: nextGoal,
+      reserveCurrent: nextCurrent,
+      reserveMonthlyContribution: nextContribution,
+      reserveModality: draftModality,
+      reserveYieldPct: nextYield,
+    })
+    setModality(draftModality)
+    setMonthlyYieldPct(nextYield)
+    setMonthlyContribution(nextContribution)
+    setGoalModal(false)
+  }
+
+  const onSimModalityChange = (nextId: InvestmentModality) => {
+    setModality(nextId)
+    const found = INVESTMENT_MODALITIES.find((m) => m.id === nextId)
+    if (found) setMonthlyYieldPct(found.defaultYieldPct)
+  }
+
+  const onDraftModalityChange = (nextId: InvestmentModality) => {
+    setDraftModality(nextId)
+    const found = INVESTMENT_MODALITIES.find((m) => m.id === nextId)
+    if (found) setDraftYieldPct(found.defaultYieldPct)
+  }
 
   const openNewEntry = (defaultType: ReserveEntryType = 'deposit') => {
     setEditingEntry(null)
@@ -111,15 +195,6 @@ export function Reserves() {
     setEntryModal(false)
   }
 
-  const saveGoalModal = () => {
-    setProfile({
-      ...profile,
-      reserveGoal: Math.max(0, draftGoal),
-      reserveCurrent: Math.max(0, draftCurrent),
-    })
-    setGoalModal(false)
-  }
-
   // Prévia do saldo resultante dentro do modal de aporte
   const previewBalance = useMemo(() => {
     const amt = Number(entryAmount) || 0
@@ -134,14 +209,16 @@ export function Reserves() {
     unrealistic: { label: 'Acima da sobra', tone: 'neg' as const },
   }[analysis.verdict]
 
+  const marginWithPlan = analysis.freeCashflow - analysis.plannedContribution
+
   return (
     <>
       <Topbar
         title="Pé de meia"
-        subtitle="Suas reservas e aportes organizados com clareza."
+        subtitle="Suas reservas, aportes mensais e projeção de juros organizados com clareza."
         actions={
           <>
-            <Button variant="secondary" onClick={() => { setDraftGoal(profile.reserveGoal); setDraftCurrent(profile.reserveCurrent); setGoalModal(true) }}>
+            <Button variant="secondary" onClick={openGoalModal}>
               <SlidersHorizontal size={15} />Ajustar meta
             </Button>
             <Button onClick={() => openNewEntry('deposit')}>
@@ -167,9 +244,14 @@ export function Reserves() {
             </div>
           </div>
 
-          <Badge tone={analysis.monthsCovered >= 6 ? 'pos' : analysis.monthsCovered >= 3 ? 'gold' : 'warn'} className="px-3 py-1 text-xs">
-            {analysis.monthlyBaseCost > 0 ? `${coverStr} meses de ${BASIS_OPTIONS.find((b) => b.value === basis)?.label.toLowerCase()}` : 'Sem saídas fixas cadastradas'}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="neutral" className="px-3 py-1 text-xs">
+              {modMeta.shortLabel} · {yieldStr}% a.m.
+            </Badge>
+            <Badge tone={analysis.monthsCovered >= 6 ? 'pos' : analysis.monthsCovered >= 3 ? 'gold' : 'warn'} className="px-3 py-1 text-xs">
+              {analysis.monthlyBaseCost > 0 ? `${coverStr} meses de ${BASIS_OPTIONS.find((b) => b.value === basis)?.label.toLowerCase()}` : 'Sem saídas fixas cadastradas'}
+            </Badge>
+          </div>
         </div>
 
         <div className="mt-5 h-2 overflow-hidden rounded-full bg-elevated">
@@ -179,30 +261,45 @@ export function Reserves() {
           />
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-line/70 pt-4 sm:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-line/70 pt-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <div className="text-xs text-muted">Saídas fixas mensais</div>
             <div className="money mt-0.5 text-lg font-semibold text-ink">{formatBRL(analysis.outflows.fixedMonthlyTotal)}</div>
             <div className="text-[11px] text-muted">{analysis.outflows.fixedItems.length} contas fixas consultadas</div>
           </div>
           <div>
-            <div className="text-xs text-muted">Aporte seguro recomendado</div>
-            <div className="money mt-0.5 text-lg font-semibold text-pos">
-              {formatBRL(analysis.safeDeposit)}<span className="text-xs font-normal text-muted">/mês</span>
+            <div className="text-xs text-muted">
+              {analysis.hasCustomContribution ? 'Aporte mensal planejado' : 'Aporte seguro sugerido'}
             </div>
-            <div className="text-[11px] text-muted">Preserva {formatBRL(analysis.safeMargin)}/mês de folga</div>
+            <div className="money mt-0.5 text-lg font-semibold text-pos">
+              {formatBRL(analysis.plannedContribution)}<span className="text-xs font-normal text-muted">/mês</span>
+            </div>
+            <div className="text-[11px] text-muted">
+              {marginWithPlan >= 0
+                ? `Preserva ${formatBRL(marginWithPlan)}/mês de folga`
+                : `Excede sobra em ${formatBRL(-marginWithPlan)}/mês`}
+            </div>
           </div>
           <div>
-            <div className="text-xs text-muted">Previsão no ritmo seguro</div>
+            <div className="text-xs text-muted">Previsão para atingir a meta</div>
             <div className="money mt-0.5 text-lg font-semibold text-ink">
-              {safePace.monthsToGoal === 0
+              {analysis.plannedMonthsToGoal === 0
                 ? 'Meta atingida'
-                : safePace.monthsToGoal === null
-                  ? 'Sem sobra livre'
-                  : `${safePace.monthsToGoal} ${safePace.monthsToGoal === 1 ? 'mês' : 'meses'}`}
+                : analysis.plannedMonthsToGoal === null
+                  ? 'Defina um aporte'
+                  : `${analysis.plannedMonthsToGoal} ${analysis.plannedMonthsToGoal === 1 ? 'mês' : 'meses'}`}
             </div>
             <div className="text-[11px] capitalize text-muted">
-              {safePace.targetMonthLabel ? `Estimado para ${safePace.targetMonthLabel}` : 'Ajuste saídas ou meta'}
+              {analysis.plannedTargetMonthLabel ? `Estimado para ${analysis.plannedTargetMonthLabel}` : 'Ajuste o aporte ou meta'}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted">Juros acumulados ({analysis.growth.months}m)</div>
+            <div className="money mt-0.5 text-lg font-semibold text-pos">
+              + {formatBRL(analysis.growth.totalInterestEarned)}
+            </div>
+            <div className="text-[11px] text-muted">
+              Rende ~{formatBRL(analysis.growth.nextMonthInterest)}/mês hoje · {formatPct(analysis.growth.annualYieldPct, 1)} a.a.
             </div>
           </div>
         </div>
@@ -299,13 +396,26 @@ export function Reserves() {
           </div>
         </Card>
 
-        {/* Coluna Direita: Projeção + Insights / Saídas Fixas */}
+        {/* Coluna Direita: Projeção de Ganhos & Juros + Insights */}
         <div className="space-y-5 lg:col-span-5">
           <Card>
             <CardHeader
-              title="Projeção de crescimento"
-              subtitle="Simule base, prazo e rendimento"
-              action={<Badge tone={verdictBadge.tone}>{verdictBadge.label}</Badge>}
+              title="Projeção de ganhos e juros"
+              subtitle="Valor real aportado vs. juros compostos acumulados"
+              action={
+                <div className="flex items-center gap-1.5">
+                  {simDirty && (
+                    <button
+                      type="button"
+                      onClick={saveSimToProfile}
+                      className="rounded-full bg-gold/15 px-2.5 py-0.5 text-xs font-medium text-gold transition hover:bg-gold/25"
+                    >
+                      Salvar na meta
+                    </button>
+                  )}
+                  <Badge tone={verdictBadge.tone}>{verdictBadge.label}</Badge>
+                </div>
+              }
             />
             <div className="space-y-3.5 p-5 pt-3">
               <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-elevated p-0.5 text-xs font-medium">
@@ -324,9 +434,35 @@ export function Reserves() {
                 ))}
               </div>
 
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Select
+                  label="Modalidade"
+                  value={modality}
+                  onChange={(v) => onSimModalityChange(v as InvestmentModality)}
+                  options={INVESTMENT_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
+                />
+                <Input
+                  label="Juros ao mês"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  max={50}
+                  suffix="% a.m."
+                  value={monthlyYieldPct}
+                  onChange={(e) => setMonthlyYieldPct(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <Input
-                  label="Prazo desejado"
+                  label="Aporte mensal"
+                  money
+                  value={monthlyContribution || ''}
+                  placeholder={String(analysis.safeDeposit || 0)}
+                  onChange={(e) => setMonthlyContribution(Math.max(0, Number(e.target.value) || 0))}
+                />
+                <Input
+                  label="Horizonte"
                   type="number"
                   min={1}
                   max={120}
@@ -334,41 +470,58 @@ export function Reserves() {
                   value={targetMonths}
                   onChange={(e) => setTargetMonths(Math.max(1, Math.min(120, Number(e.target.value) || 1)))}
                 />
-                <Input
-                  label="Rendimento"
-                  type="number"
-                  step="0.05"
-                  min={0}
-                  max={5}
-                  suffix="% a.m."
-                  value={monthlyYieldPct}
-                  onChange={(e) => setMonthlyYieldPct(Math.max(0, Number(e.target.value) || 0))}
-                />
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
-                <span className="text-muted">Para bater em {targetMonths} {targetMonths === 1 ? 'mês' : 'meses'}</span>
-                <span className="money text-sm font-semibold text-ink">{formatBRL(analysis.requiredMonthlyForTarget)}/mês</span>
+              {/* Decomposição real aportado vs. juros acumulados */}
+              <div className="grid grid-cols-3 gap-2 rounded-2xl border border-line/80 bg-elevated/50 p-3">
+                <div>
+                  <div className="text-[10px] font-medium text-muted">Total aportado</div>
+                  <div className="money mt-0.5 text-xs font-semibold text-ink">
+                    {formatBRL(analysis.growth.totalContributed)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-medium text-muted">Juros ganhos</div>
+                  <div className="money mt-0.5 text-xs font-semibold text-pos">
+                    + {formatBRL(analysis.growth.totalInterestEarned)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-medium text-muted">Saldo em {analysis.growth.months}m</div>
+                  <div className="money mt-0.5 text-xs font-semibold text-gold">
+                    {formatBRL(analysis.growth.finalBalance)}
+                  </div>
+                </div>
               </div>
 
               <ReserveChart data={analysis.projection} goal={analysis.goal} height={195} />
 
               <div className="grid grid-cols-3 gap-2 border-t border-line/70 pt-3 text-center">
-                {analysis.paces.map((p) => (
-                  <div
-                    key={p.id}
-                    className={cn(
-                      'rounded-xl border px-2 py-2',
-                      p.recommended ? 'border-gold/50 bg-gold/10' : 'border-line/70 bg-elevated/40',
-                    )}
-                  >
-                    <div className="truncate text-[10px] font-medium text-muted">{p.id === 'safe' ? 'Seguro' : p.label}</div>
-                    <div className="money mt-0.5 text-xs font-semibold text-ink">{formatBRL(p.monthlyDeposit)}</div>
-                    <div className="text-[10px] text-muted">
-                      {p.monthsToGoal === 0 ? 'Concluída' : p.monthsToGoal === null ? '—' : `${p.monthsToGoal}m`}
-                    </div>
-                  </div>
-                ))}
+                {analysis.paces.map((p) => {
+                  const isActive = Math.abs(analysis.plannedContribution - p.monthlyDeposit) < 1 && p.monthlyDeposit > 0
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setMonthlyContribution(p.monthlyDeposit)}
+                      title="Aplicar este ritmo como aporte mensal"
+                      className={cn(
+                        'rounded-xl border px-2 py-2 text-center transition hover:border-gold/60',
+                        isActive
+                          ? 'border-gold bg-gold/15'
+                          : p.recommended
+                            ? 'border-gold/40 bg-gold/5'
+                            : 'border-line/70 bg-elevated/40',
+                      )}
+                    >
+                      <div className="truncate text-[10px] font-medium text-muted">{p.id === 'safe' ? 'Seguro' : p.label}</div>
+                      <div className="money mt-0.5 text-xs font-semibold text-ink">{formatBRL(p.monthlyDeposit)}</div>
+                      <div className="text-[10px] text-muted">
+                        {p.monthsToGoal === 0 ? 'Concluída' : p.monthsToGoal === null ? '—' : `${p.monthsToGoal}m`}
+                      </div>
+                    </button>
+                  )
+                })}
               </div>
             </div>
           </Card>
@@ -486,6 +639,15 @@ export function Reserves() {
 
           {entryType === 'deposit' && (
             <div className="flex flex-wrap gap-1.5">
+              {analysis.plannedContribution > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEntryAmount(String(analysis.plannedContribution))}
+                  className="money rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold transition hover:bg-gold/20"
+                >
+                  Meta mensal: {formatBRL(analysis.plannedContribution)}
+                </button>
+              )}
               {[200, 500, 1000].map((v) => (
                 <button
                   key={v}
@@ -496,15 +658,6 @@ export function Reserves() {
                   + {formatBRL(v)}
                 </button>
               ))}
-              {analysis.safeDeposit > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setEntryAmount(String(analysis.safeDeposit))}
-                  className="money rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold transition hover:bg-gold/20"
-                >
-                  Seguro: {formatBRL(analysis.safeDeposit)}
-                </button>
-              )}
             </div>
           )}
 
@@ -523,7 +676,7 @@ export function Reserves() {
             label="Descrição (opcional)"
             value={entryNote}
             onChange={(e) => setEntryNote(e.target.value)}
-            placeholder="Ex.: Aporte do salário, 13º, CDB liquidez diária…"
+            placeholder={`Ex.: Aporte ${modMeta.shortLabel}, 13º, rendimento…`}
           />
 
           <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
@@ -533,15 +686,15 @@ export function Reserves() {
         </div>
       </Modal>
 
-      {/* Modal: Ajustar Meta & Saldo */}
+      {/* Modal: Ajustar Meta, Aporte Mensal & Modalidade */}
       <Modal
         open={goalModal}
         onClose={() => setGoalModal(false)}
-        title="Ajustar meta da reserva"
+        title="Ajustar meta e investimento"
         footer={
           <>
             <Button variant="ghost" onClick={() => setGoalModal(false)}>Cancelar</Button>
-            <Button onClick={saveGoalModal}>Salvar</Button>
+            <Button onClick={saveGoalModal}>Salvar plano</Button>
           </>
         }
       >
@@ -556,7 +709,7 @@ export function Reserves() {
 
           {analysis.monthlyBaseCost > 0 && (
             <div>
-              <span className="mb-1.5 block text-xs text-muted">Calcular automaticamente pela base ({formatBRL(analysis.monthlyBaseCost)}/mês):</span>
+              <span className="mb-1.5 block text-xs text-muted">Calcular meta pela base ({formatBRL(analysis.monthlyBaseCost)}/mês):</span>
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { m: 3, lbl: '3 meses' },
@@ -583,6 +736,66 @@ export function Reserves() {
             </div>
           )}
 
+          <div>
+            <Input
+              label="Aporte mensal que você pretende fazer"
+              money
+              value={draftContribution || ''}
+              placeholder={String(analysis.safeDeposit || 0)}
+              onChange={(e) => setDraftContribution(Math.max(0, Number(e.target.value) || 0))}
+              hint={
+                draftContribution === 0
+                  ? `Em branco usa o ritmo seguro sugerido (${formatBRL(analysis.safeDeposit)}/mês).`
+                  : undefined
+              }
+            />
+            {analysis.safeDeposit > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDraftContribution(analysis.safeDeposit)}
+                  className={cn(
+                    'rounded-full border px-2.5 py-0.5 text-[11px] transition',
+                    draftContribution === analysis.safeDeposit
+                      ? 'border-gold bg-gold/15 text-gold'
+                      : 'border-line bg-elevated text-muted hover:text-ink',
+                  )}
+                >
+                  Ritmo seguro · <span className="money">{formatBRL(analysis.safeDeposit)}/mês</span>
+                </button>
+                {draftContribution > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftContribution(0)}
+                    className="rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] text-muted transition hover:text-ink"
+                  >
+                    Automático (70% da sobra)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select
+              label="Modalidade de investimento"
+              value={draftModality}
+              onChange={(v) => onDraftModalityChange(v as InvestmentModality)}
+              options={INVESTMENT_MODALITIES.map((m) => ({ value: m.id, label: m.label }))}
+            />
+            <Input
+              label="Rendimento mensal"
+              type="number"
+              step="0.01"
+              min={0}
+              max={50}
+              suffix="% a.m."
+              value={draftYieldPct}
+              onChange={(e) => setDraftYieldPct(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+              hint={`${draftModMeta.note} · ~${formatPct(draftPreview.growth.annualYieldPct, 1)} a.a.`}
+            />
+          </div>
+
           <Input
             label="Saldo atual acumulado"
             money
@@ -590,6 +803,34 @@ export function Reserves() {
             onChange={(e) => setDraftCurrent(Math.max(0, Number(e.target.value) || 0))}
             hint="Use para conciliar seu saldo inicial antes dos próximos aportes."
           />
+
+          {/* Prévia ao vivo do plano */}
+          <div className="rounded-2xl border border-gold/25 bg-gold/5 p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-ink">Previsão com esse plano</span>
+              <span className="money font-semibold text-gold">
+                {draftPreview.plannedMonthsToGoal === 0
+                  ? 'Meta já atingida'
+                  : draftPreview.plannedMonthsToGoal === null
+                    ? 'Informe um aporte'
+                    : `${draftPreview.plannedMonthsToGoal} ${draftPreview.plannedMonthsToGoal === 1 ? 'mês' : 'meses'}${draftPreview.plannedTargetMonthLabel ? ` (${draftPreview.plannedTargetMonthLabel})` : ''}`}
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-gold/20 pt-2.5 text-xs">
+              <div>
+                <div className="text-[10px] text-muted">Total aportado</div>
+                <div className="money font-semibold text-ink">{formatBRL(draftPreview.growth.totalContributed)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-muted">Juros acumulados</div>
+                <div className="money font-semibold text-pos">+ {formatBRL(draftPreview.growth.totalInterestEarned)}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] text-muted">Saldo final</div>
+                <div className="money font-semibold text-ink">{formatBRL(draftPreview.growth.finalBalance)}</div>
+              </div>
+            </div>
+          </div>
         </div>
       </Modal>
     </>

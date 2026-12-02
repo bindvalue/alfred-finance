@@ -1,11 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, ReserveEntry, Transaction, TxType, WishSimulation } from '@/types'
+import type {
+  CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, InvestmentModality,
+  Profile, ReserveEntry, Transaction, TxType, WishSimulation,
+} from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 /** Perfil de um usuário novo: tudo zerado (sem dados de demonstração). */
 export const emptyProfile: Profile = {
   name: '', monthlyIncome: 0, currentBalance: 0, reserveGoal: 0, reserveCurrent: 0,
+  reserveMonthlyContribution: 0, reserveModality: 'cdb', reserveYieldPct: 0.88,
   fixedExpenses: [], estimates: {},
 }
 
@@ -64,6 +68,9 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       ? {
           name: p.data.name, monthlyIncome: Number(p.data.monthly_income), currentBalance: Number(p.data.current_balance),
           reserveGoal: Number(p.data.reserve_goal), reserveCurrent: Number(p.data.reserve_current),
+          reserveMonthlyContribution: Number(p.data.reserve_monthly_contribution ?? 0),
+          reserveModality: (p.data.reserve_modality ?? 'cdb') as InvestmentModality,
+          reserveYieldPct: Number(p.data.reserve_yield_pct ?? 0.88),
           estimates: p.data.estimates ?? {},
           fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({
             id: f.id,
@@ -115,7 +122,11 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
     async saveProfile(p) {
       fail((await db.from('profiles').upsert({
         id: userId, name: p.name, monthly_income: p.monthlyIncome, current_balance: p.currentBalance,
-        reserve_goal: p.reserveGoal, reserve_current: p.reserveCurrent, estimates: p.estimates,
+        reserve_goal: p.reserveGoal, reserve_current: p.reserveCurrent,
+        reserve_monthly_contribution: p.reserveMonthlyContribution ?? 0,
+        reserve_modality: p.reserveModality ?? 'cdb',
+        reserve_yield_pct: p.reserveYieldPct ?? 0.88,
+        estimates: p.estimates,
       })).error)
       await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
         id: f.id, user_id: userId, type: f.type ?? 'expense', name: f.name, amount: f.amount, category: f.category, due_day: f.dueDay ?? 10,
@@ -192,7 +203,8 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         fail((await db.from(t).delete().eq('user_id', userId)).error)
       fail((await db.from('profiles').upsert({
         id: userId, name: '', monthly_income: 0, current_balance: 0, reserve_goal: 0,
-        reserve_current: 0, estimates: {}, of_last_sync: null,
+        reserve_current: 0, reserve_monthly_contribution: 0, reserve_modality: 'cdb', reserve_yield_pct: 0.88,
+        estimates: {}, of_last_sync: null,
       })).error)
       return load()
     },
