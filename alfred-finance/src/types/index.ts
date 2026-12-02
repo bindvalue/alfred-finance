@@ -39,6 +39,7 @@ export interface Transaction {
 
 export interface FixedExpense {
   id: string
+  type?: TxType // 'expense' (padrão) ou 'income'
   name: string
   amount: number
   category: CategoryId

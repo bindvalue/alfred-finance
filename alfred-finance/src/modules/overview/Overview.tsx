@@ -40,7 +40,7 @@ export function Overview() {
         <Stat label="Receitas" value={formatBRL(summary.income)} tone="pos" icon={<ArrowUpRight size={16} className="text-pos" />}
           sub={
             summary.profileIncome > 0 && summary.txIncome > 0
-              ? `Perfil + ${formatBRL(summary.txIncome)} avulsas`
+              ? `Perfil + ${formatBRL(summary.txIncome)} lançadas`
               : summary.profileIncome > 0
                 ? 'Renda mensal do Perfil'
                 : `Renda esperada ${formatBRL(profile.monthlyIncome)}`

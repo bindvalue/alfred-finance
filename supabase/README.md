@@ -20,6 +20,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 10 | `20261201133000_wish_kind_home.sql` | Adiciona categoria `'home'` (Casa / Reforma) em `wish_simulations` |
 | 11 | `20261201160000_transactions_paid_at.sql` | Data efetiva `paid_at` e índice de status em `transactions` |
 | 12 | `20261202092500_fixed_expenses_sync.sql` | Dia de vencimento `due_day` e vínculo `fixed_expense_id` em `transactions` |
+| 13 | `20261202104500_fixed_items_type.sql` | Tipo `'expense'` ou `'income'` em `fixed_expenses` para entradas fixas previstas |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -29,7 +30,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–12 (02/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–13 (02/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou

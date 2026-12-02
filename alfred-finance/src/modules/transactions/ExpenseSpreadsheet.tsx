@@ -47,28 +47,35 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
   const missingFixed = useMemo(() => {
     if (filters.dateMode !== 'month') return []
     const inMonth = transactions.filter((t) => t.date.startsWith(filters.month))
-    return profile.fixedExpenses.filter(
-      (f) =>
+    return profile.fixedExpenses.filter((f) => {
+      const itemType = f.type ?? 'expense'
+      return (
         f.amount > 0 &&
         !inMonth.some(
-          (t) => t.fixedExpenseId === f.id || t.description.trim().toLowerCase() === f.name.trim().toLowerCase(),
-        ),
-    )
+          (t) =>
+            t.fixedExpenseId === f.id ||
+            (t.type === itemType && t.description.trim().toLowerCase() === f.name.trim().toLowerCase()),
+        )
+      )
+    })
   }, [filters.dateMode, filters.month, transactions, profile.fixedExpenses])
 
   const launchFixed = () => {
     if (!missingFixed.length) return
-    addTransactions(missingFixed.map((f) => ({
-      type: 'expense',
-      description: f.name,
-      amount: f.amount,
-      category: f.category,
-      date: dateInMonth(filters.month, f.dueDay ?? 10),
-      recurrence: 'monthly',
-      fixedExpenseId: f.id,
-      paymentMethod: 'boleto',
-      status: 'pending',
-    })))
+    addTransactions(missingFixed.map((f) => {
+      const itemType = f.type ?? 'expense'
+      return {
+        type: itemType,
+        description: f.name,
+        amount: f.amount,
+        category: f.category,
+        date: dateInMonth(filters.month, f.dueDay ?? 10),
+        recurrence: 'monthly',
+        fixedExpenseId: f.id,
+        paymentMethod: itemType === 'income' ? 'transfer' : 'boleto',
+        status: 'pending',
+      }
+    }))
   }
 
   const quickAdd = () => {
@@ -378,7 +385,7 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
                         {t.installment ? (
                           <Badge tone="gold">{t.installment.current}/{t.installment.total}</Badge>
                         ) : t.recurrence === 'monthly' ? (
-                          <Badge title={t.fixedExpenseId ? 'Sincronizada com Despesas Fixas do Perfil' : undefined}>Fixa</Badge>
+                          <Badge title={t.fixedExpenseId ? 'Sincronizada com o Perfil' : undefined}>Fixa</Badge>
                         ) : (
                           <span className="text-xs text-muted">Única</span>
                         )}

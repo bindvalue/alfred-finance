@@ -57,7 +57,7 @@ export function Transactions() {
 
   const incomeSub =
     period.profileIncome > 0 && period.txIncome > 0
-      ? `Perfil (${formatBRL(period.profileIncome)}) + ${formatBRL(period.txIncome)} avulsas`
+      ? `Perfil (${formatBRL(period.profileIncome)}) + ${formatBRL(period.txIncome)} lançadas`
       : period.profileIncome > 0
         ? 'Renda mensal vinculada do Perfil'
         : period.txIncome > 0
@@ -164,7 +164,7 @@ export function Transactions() {
                         {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={11} />Open Finance</Badge>}
                         {t.installment && <Badge>{t.installment.current}/{t.installment.total}</Badge>}
                         {t.recurrence === 'monthly' && (
-                          <Badge title={t.fixedExpenseId ? 'Sincronizada com Despesas Fixas do Perfil' : undefined}>Fixa</Badge>
+                          <Badge title={t.fixedExpenseId ? 'Sincronizada com o Perfil' : undefined}>Fixa</Badge>
                         )}
                       </div>
                       <div className="mt-0.5 text-xs text-muted">

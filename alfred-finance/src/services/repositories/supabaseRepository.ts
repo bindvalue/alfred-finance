@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, ReserveEntry, Transaction, WishSimulation } from '@/types'
+import type { CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, Profile, ReserveEntry, Transaction, TxType, WishSimulation } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 /** Perfil de um usuário novo: tudo zerado (sem dados de demonstração). */
@@ -66,7 +66,12 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
           reserveGoal: Number(p.data.reserve_goal), reserveCurrent: Number(p.data.reserve_current),
           estimates: p.data.estimates ?? {},
           fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({
-            id: f.id, name: f.name, amount: Number(f.amount), category: f.category, dueDay: f.due_day ?? 10,
+            id: f.id,
+            type: (f.type ?? 'expense') as TxType,
+            name: f.name,
+            amount: Number(f.amount),
+            category: f.category,
+            dueDay: f.due_day ?? 10,
           })),
         }
       : emptyProfile
@@ -113,7 +118,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         reserve_goal: p.reserveGoal, reserve_current: p.reserveCurrent, estimates: p.estimates,
       })).error)
       await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
-        id: f.id, user_id: userId, name: f.name, amount: f.amount, category: f.category, due_day: f.dueDay ?? 10,
+        id: f.id, user_id: userId, type: f.type ?? 'expense', name: f.name, amount: f.amount, category: f.category, due_day: f.dueDay ?? 10,
       })), 'id')
     },
 

@@ -64,7 +64,7 @@ export function effectiveMonthIncome(txs: Transaction[], month: string, profile?
   const list = txs.filter((t) => monthOf(t.date) === month)
   const txIncome = sum(list.filter((t) => t.type === 'income').map((t) => t.amount))
   const hasSalaryTx = list.some(
-    (t) => t.type === 'income' && (t.category === 'salary' || t.recurrence === 'monthly'),
+    (t) => t.type === 'income' && !t.fixedExpenseId && (t.category === 'salary' || t.recurrence === 'monthly'),
   )
   const qualifies = Boolean(profile && profile.monthlyIncome > 0 && !hasSalaryTx && (month >= currentMonth() || list.length > 0))
   const profileIncome = qualifies && profile ? profile.monthlyIncome : 0
@@ -110,7 +110,7 @@ export function effectivePeriodBalance(
     for (const m of months) {
       const inMonth = txs.filter((t) => monthOf(t.date) === m)
       const hasSalaryTx = inMonth.some(
-        (t) => t.type === 'income' && (t.category === 'salary' || t.recurrence === 'monthly'),
+        (t) => t.type === 'income' && !t.fixedExpenseId && (t.category === 'salary' || t.recurrence === 'monthly'),
       )
       const hasTxInRange = inPeriod.some((t) => monthOf(t.date) === m)
       if (!hasSalaryTx && (m >= cm || hasTxInRange)) {
@@ -184,6 +184,8 @@ export function balanceEvolution(txs: Transaction[], profile: Profile, endMonth:
 /* ---------- Perfil ---------- */
 export interface ProfileMetrics {
   fixedTotal: number
+  fixedIncomeTotal: number
+  totalIncome: number
   variableTotal: number
   committed: number
   leftover: number
@@ -193,14 +195,16 @@ export interface ProfileMetrics {
 }
 
 export function profileMetrics(p: Profile): ProfileMetrics {
-  const fixedTotal = sum(p.fixedExpenses.map((f) => f.amount))
+  const fixedTotal = sum(p.fixedExpenses.filter((f) => (f.type ?? 'expense') === 'expense').map((f) => f.amount))
+  const fixedIncomeTotal = sum(p.fixedExpenses.filter((f) => f.type === 'income').map((f) => f.amount))
+  const totalIncome = p.monthlyIncome + fixedIncomeTotal
   const variableTotal = sum(Object.values(p.estimates).map((v) => v ?? 0))
   const committed = fixedTotal + variableTotal
-  const leftover = p.monthlyIncome - committed
-  const commitmentPct = p.monthlyIncome > 0 ? (committed / p.monthlyIncome) * 100 : 0
+  const leftover = totalIncome - committed
+  const commitmentPct = totalIncome > 0 ? (committed / totalIncome) * 100 : 0
   const remaining = Math.max(p.reserveGoal - p.reserveCurrent, 0)
   return {
-    fixedTotal, variableTotal, committed, leftover, commitmentPct,
+    fixedTotal, fixedIncomeTotal, totalIncome, variableTotal, committed, leftover, commitmentPct,
     reserveProgressPct: p.reserveGoal > 0 ? Math.min((p.reserveCurrent / p.reserveGoal) * 100, 100) : 0,
     monthsToReserve: remaining === 0 ? 0 : leftover > 0 ? Math.ceil(remaining / leftover) : null,
   }
@@ -271,11 +275,11 @@ export function projectMonths(
   txs: Transaction[], profile: Profile, count = 6, extraMonthly = 0, extraFrom?: string,
 ): ProjectionPoint[] {
   const start = currentMonth()
+  const income = profileMetrics(profile).totalIncome
   let balance = profile.currentBalance
   return Array.from({ length: count }, (_, i) => {
     const month = addMonths(start, i + 1)
     const extra = extraFrom && month >= extraFrom ? extraMonthly : 0
-    const income = profile.monthlyIncome
     const expense = baselineExpense(txs, profile, month) + extra
     balance += income - expense
     return { month, income, expense, net: income - expense, balance }
@@ -293,7 +297,7 @@ export function buildAdvice(txs: Transaction[], profile: Profile): Advice[] {
 
   if (m.commitmentPct > 80)
     out.push({ id: 'commit', level: 'critical', title: 'Comprometimento de renda elevado',
-      message: `${formatPct(m.commitmentPct)} da sua renda já está comprometida. Meta saudável: até 70%. Reduza despesas variáveis em ${formatBRL(m.committed - profile.monthlyIncome * 0.7)}/mês.` })
+      message: `${formatPct(m.commitmentPct)} da sua renda já está comprometida. Meta saudável: até 70%. Reduza despesas variáveis em ${formatBRL(m.committed - m.totalIncome * 0.7)}/mês.` })
   else if (m.commitmentPct > 70)
     out.push({ id: 'commit', level: 'warning', title: 'Comprometimento no limite',
       message: `${formatPct(m.commitmentPct)} da renda comprometida. Evite assumir novas parcelas.` })
@@ -807,11 +811,13 @@ export function analyzeFixedOutflows(txs: Transaction[], profile: Profile): Fixe
   const txFixed = inCur.length ? inCur : monthlyExpenses.filter((t) => monthOf(t.date) === latestMonth)
 
   const byName = new Map<string, FixedCostItem>()
-  profile.fixedExpenses.forEach((f) => {
-    const key = f.name.trim().toLowerCase()
-    if (!key) return
-    byName.set(key, { id: f.id, name: f.name, amount: f.amount, category: f.category, origin: 'profile' })
-  })
+  profile.fixedExpenses
+    .filter((f) => (f.type ?? 'expense') === 'expense')
+    .forEach((f) => {
+      const key = f.name.trim().toLowerCase()
+      if (!key) return
+      byName.set(key, { id: f.id, name: f.name, amount: f.amount, category: f.category, origin: 'profile' })
+    })
   txFixed.forEach((t) => {
     const key = t.description.trim().toLowerCase()
     if (!key) return
@@ -828,8 +834,10 @@ export function analyzeFixedOutflows(txs: Transaction[], profile: Profile): Fixe
   const variableAvg = variableAverage(txs, profile, cm)
   const totalMonthlyOutflow = fixedMonthlyTotal + activeInstallments + variableAvg
 
+  const fixedIncomeTotal = sum(profile.fixedExpenses.filter((f) => f.type === 'income').map((f) => f.amount))
+  const profileTotalIncome = profile.monthlyIncome + fixedIncomeTotal
   const curIncome = sum(txs.filter((t) => t.type === 'income' && monthOf(t.date) === cm).map((t) => t.amount))
-  const effectiveIncome = profile.monthlyIncome > 0 ? profile.monthlyIncome : curIncome
+  const effectiveIncome = profileTotalIncome > 0 ? profileTotalIncome : curIncome
 
   return { fixedItems, fixedMonthlyTotal, activeInstallments, variableAvg, totalMonthlyOutflow, effectiveIncome }
 }
@@ -841,9 +849,9 @@ export interface FixedSyncDiff {
 }
 
 /**
- * Reconcilia as despesas fixas do Perfil com os lançamentos mensais (janela de 12 meses),
+ * Reconcilia entradas e despesas fixas do Perfil com os lançamentos mensais (janela de 12 meses),
  * criando meses futuros sem duplicar, atualizando pendentes editadas e removendo pendentes
- * de despesas fixas excluídas (preservando histórico já pago).
+ * de itens excluídos (preservando histórico já pago/recebido).
  */
 export function reconcileFixedExpenseTransactions(
   txs: Transaction[],
@@ -859,22 +867,25 @@ export function reconcileFixedExpenseTransactions(
   const prevById = new Map(prevFixed.map((p) => [p.id, p]))
   const removed = prevFixed.filter((p) => !nextIds.has(p.id))
   const removedIds = new Set(removed.map((r) => r.id))
-  const removedNames = new Set(removed.map((r) => r.name.trim().toLowerCase()).filter(Boolean))
+  const removedKeys = new Set(
+    removed
+      .filter((r) => r.name.trim())
+      .map((r) => `${r.type ?? 'expense'}|${r.name.trim().toLowerCase()}`),
+  )
 
   const working: Transaction[] = [...txs]
   const toDeleteSet = new Set<string>()
   const toUpsertMap = new Map<string, Transaction>()
 
-  // 1. Remover pendentes de despesas fixas excluídas do Perfil; preservar as já pagas
+  // 1. Remover pendentes de itens fixos excluídos do Perfil; preservar os já efetivados
   for (let i = 0; i < working.length; i++) {
     const t = working[i]
     const matchedRemoved =
       (t.fixedExpenseId && removedIds.has(t.fixedExpenseId)) ||
       (!t.fixedExpenseId &&
-        t.type === 'expense' &&
         t.recurrence === 'monthly' &&
         monthOf(t.date) >= cm &&
-        removedNames.has(t.description.trim().toLowerCase()))
+        removedKeys.has(`${t.type}|${t.description.trim().toLowerCase()}`))
 
     if (!matchedRemoved) continue
     if (t.status === 'pending') {
@@ -884,10 +895,11 @@ export function reconcileFixedExpenseTransactions(
     }
   }
 
-  // 2. Criar ou atualizar lançamentos pendentes na janela de meses para cada despesa fixa ativa
+  // 2. Criar ou atualizar lançamentos pendentes na janela de meses para cada item fixo ativo
   for (const f of nextFixed) {
     const cleanName = f.name.trim()
     if (!cleanName || !(f.amount > 0)) continue
+    const itemType = f.type ?? 'expense'
 
     if (opts?.onlyMissingGroups) {
       const hasLinked = working.some(
@@ -907,7 +919,7 @@ export function reconcileFixedExpenseTransactions(
         if (toDeleteSet.has(t.id)) return false
         if (monthOf(t.date) !== m) return false
         if (t.fixedExpenseId === f.id) return true
-        if (!t.fixedExpenseId && t.type === 'expense' && t.recurrence === 'monthly') {
+        if (!t.fixedExpenseId && t.type === itemType && t.recurrence === 'monthly') {
           const desc = t.description.trim().toLowerCase()
           return desc === curName || (prevName ? desc === prevName : false)
         }
@@ -919,6 +931,7 @@ export function reconcileFixedExpenseTransactions(
         if (existing.status === 'pending') {
           const nextDate = dueChanged ? dateInMonth(m, dueDay) : existing.date
           if (
+            existing.type !== itemType ||
             existing.description !== cleanName ||
             existing.amount !== f.amount ||
             existing.category !== f.category ||
@@ -927,6 +940,7 @@ export function reconcileFixedExpenseTransactions(
           ) {
             const updated: Transaction = {
               ...existing,
+              type: itemType,
               description: cleanName,
               amount: f.amount,
               category: f.category,
@@ -944,13 +958,13 @@ export function reconcileFixedExpenseTransactions(
       } else {
         const created: Transaction = {
           id: uid(),
-          type: 'expense',
+          type: itemType,
           description: cleanName,
           amount: f.amount,
           category: f.category,
           date: dateInMonth(m, dueDay),
           recurrence: 'monthly',
-          paymentMethod: 'boleto',
+          paymentMethod: itemType === 'income' ? 'transfer' : 'boleto',
           status: 'pending',
           source: 'manual',
           fixedExpenseId: f.id,
