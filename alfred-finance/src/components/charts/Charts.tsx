@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, Pie, PieChart,
   ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, ComposedChart,
 } from 'recharts'
-import { formatBRL, formatBRLCompact, monthLabel } from '@/utils/format'
+import { formatBRL, formatBRLCompact, formatPct, monthLabel } from '@/utils/format'
 import { categoryMeta } from '@/data/categories'
+import type { AllocationSlice } from '@/services/financeEngine'
 import type { CategoryId, CategoryMeta, ProjectionPoint } from '@/types'
 
 const axis = { stroke: 'rgb(var(--muted))', fontSize: 12, tickLine: false, axisLine: false } as const
@@ -173,5 +175,99 @@ export function ReserveChart({
         <Line dataKey="investedPrincipal" name="Total aportado" stroke={POS} strokeWidth={2} strokeDasharray="5 4" dot={false} />
       </ComposedChart>
     </ResponsiveContainer>
+  )
+}
+
+export function PortfolioAllocationChart({
+  slices, total, centerLabel = 'Total investido',
+}: {
+  slices: AllocationSlice[]
+  total: number
+  centerLabel?: string
+}) {
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const hovered = slices.find((s) => s.id === activeId) ?? null
+
+  if (!slices.length || total <= 0) {
+    return <p className="py-16 text-center text-sm text-muted">Nenhum valor investido registrado ainda.</p>
+  }
+
+  return (
+    <div className="flex flex-col items-center gap-5 sm:flex-row">
+      <div className="relative h-52 w-52 shrink-0">
+        <ResponsiveContainer>
+          <PieChart>
+            <Pie
+              data={slices}
+              dataKey="value"
+              nameKey="label"
+              innerRadius={64}
+              outerRadius={90}
+              paddingAngle={slices.length > 1 ? 3 : 0}
+              cornerRadius={6}
+              stroke="none"
+              onMouseEnter={(_, idx) => setActiveId(slices[idx]?.id ?? null)}
+              onMouseLeave={() => setActiveId(null)}
+            >
+              {slices.map((s) => (
+                <Cell
+                  key={s.id}
+                  fill={s.color}
+                  fillOpacity={activeId && activeId !== s.id ? 0.3 : 1}
+                  style={{ transition: 'fill-opacity 180ms ease' }}
+                />
+              ))}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+          <span className="truncate max-w-[104px] text-[11px] font-medium text-muted">
+            {hovered ? hovered.label : centerLabel}
+          </span>
+          <span className="money mt-0.5 text-sm font-semibold text-ink">
+            {formatBRL(hovered ? hovered.value : total)}
+          </span>
+          {hovered && (
+            <span className="money mt-0.5 text-[11px] font-medium text-gold">
+              {formatPct(hovered.sharePct, 1)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <ul className="w-full min-w-0 flex-1 space-y-2.5 text-xs">
+        {slices.map((s) => {
+          const isHot = activeId === s.id
+          return (
+            <li
+              key={s.id}
+              onMouseEnter={() => setActiveId(s.id)}
+              onMouseLeave={() => setActiveId(null)}
+              className={`rounded-xl px-2 py-1 transition ${isHot ? 'bg-elevated/80' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+                  <span className="truncate font-medium text-ink">{s.label}</span>
+                  {s.id !== 'reserve' && (
+                    <span className="text-[10px] text-muted">({s.count})</span>
+                  )}
+                </span>
+                <span className="flex shrink-0 items-baseline gap-2">
+                  <span className="money font-semibold text-ink">{formatBRL(s.value)}</span>
+                  <span className="money w-10 text-right text-[11px] text-muted">{formatPct(s.sharePct, 1)}</span>
+                </span>
+              </div>
+              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-elevated">
+                <div
+                  className="h-full rounded-full transition-all duration-300 ease-apple"
+                  style={{ width: `${Math.min(s.sharePct, 100)}%`, background: s.color }}
+                />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }

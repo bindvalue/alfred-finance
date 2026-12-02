@@ -1,6 +1,9 @@
 import { buildSeedTransactions, seedProfile } from '@/data/seed'
 import { emptyOpenFinance } from '@/services/openFinanceService'
-import type { CategoryMeta, OpenFinanceState, Profile, ReserveEntry, Transaction, WishSimulation } from '@/types'
+import type {
+  CategoryMeta, InvestmentAsset, InvestmentMovement, OpenFinanceState,
+  Profile, ReserveEntry, Transaction, WishSimulation,
+} from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
 const K = {
@@ -10,6 +13,8 @@ const K = {
   cat: 'alfred:categories',
   wish: 'alfred:wishes',
   reserve: 'alfred:reserve-entries',
+  investments: 'alfred:investments',
+  invMovements: 'alfred:investment-movements',
 }
 
 function read<T>(key: string, fallback: () => T): T {
@@ -24,6 +29,9 @@ const write = (key: string, v: unknown) => localStorage.setItem(key, JSON.string
 const sortReserve = (list: ReserveEntry[]) =>
   [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
 
+const sortMovements = (list: InvestmentMovement[]) =>
+  [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+
 const demo = (): FinanceData => ({
   profile: seedProfile,
   transactions: buildSeedTransactions(),
@@ -31,6 +39,8 @@ const demo = (): FinanceData => ({
   customCategories: [],
   wishes: [],
   reserveEntries: [],
+  investments: [],
+  investmentMovements: [],
 })
 
 export const localRepository: FinanceRepository = {
@@ -43,6 +53,8 @@ export const localRepository: FinanceRepository = {
       customCategories: read<CategoryMeta[]>(K.cat, () => []),
       wishes: read<WishSimulation[]>(K.wish, () => []),
       reserveEntries: sortReserve(read<ReserveEntry[]>(K.reserve, () => [])),
+      investments: read<InvestmentAsset[]>(K.investments, () => []),
+      investmentMovements: sortMovements(read<InvestmentMovement[]>(K.invMovements, () => [])),
     }
   },
   async saveProfile(p) { write(K.profile, p) },
@@ -88,11 +100,27 @@ export const localRepository: FinanceRepository = {
   async deleteReserveEntry(id) {
     write(K.reserve, read<ReserveEntry[]>(K.reserve, () => []).filter((r) => r.id !== id))
   },
+  async upsertInvestment(asset) {
+    const all = read<InvestmentAsset[]>(K.investments, () => [])
+    const next = [asset, ...all.filter((a) => a.id !== asset.id)].sort((a, b) => b.currentValue - a.currentValue)
+    write(K.investments, next)
+  },
+  async deleteInvestment(id) {
+    write(K.investments, read<InvestmentAsset[]>(K.investments, () => []).filter((a) => a.id !== id))
+    write(K.invMovements, read<InvestmentMovement[]>(K.invMovements, () => []).filter((m) => m.investmentId !== id))
+  },
+  async upsertInvestmentMovement(mov) {
+    const all = read<InvestmentMovement[]>(K.invMovements, () => [])
+    write(K.invMovements, sortMovements([mov, ...all.filter((m) => m.id !== mov.id)]))
+  },
+  async deleteInvestmentMovement(id) {
+    write(K.invMovements, read<InvestmentMovement[]>(K.invMovements, () => []).filter((m) => m.id !== id))
+  },
   async saveOpenFinance(s) { write(K.of, s) },
   async reset() {
     const d = demo()
     write(K.profile, d.profile); write(K.tx, d.transactions); write(K.of, d.openFinance)
-    write(K.cat, []); write(K.wish, []); write(K.reserve, [])
+    write(K.cat, []); write(K.wish, []); write(K.reserve, []); write(K.investments, []); write(K.invMovements, [])
     return d
   },
 }

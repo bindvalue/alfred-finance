@@ -22,6 +22,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 12 | `20261202092500_fixed_expenses_sync.sql` | Dia de vencimento `due_day` e vínculo `fixed_expense_id` em `transactions` |
 | 13 | `20261202104500_fixed_items_type.sql` | Tipo `'expense'` ou `'income'` em `fixed_expenses` para entradas fixas previstas |
 | 14 | `20261202125500_reserve_investment_plan.sql` | Aporte mensal planejado, modalidade e taxa % a.m. em `profiles` |
+| 15 | `20261202131500_investments_portfolio.sql` | Carteira de investimentos (`investments`) e movimentações (`investment_movements`), RLS |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -31,7 +32,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–14 (02/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–15 (02/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou
@@ -77,6 +78,7 @@ auth.users 1─1 profiles 1─* fixed_expenses
                    ├─* transactions ◄── of_transactions.matched_transaction_id
                    ├─* wish_simulations
                    ├─* reserve_entries
+                   ├─* investments 1─* investment_movements
                    ├─* of_consents
                    ├─* of_accounts
                    ├─* of_transactions

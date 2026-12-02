@@ -1,4 +1,7 @@
-import type { CategoryMeta, OpenFinanceState, Profile, ReserveEntry, Transaction, WishSimulation } from '@/types'
+import type {
+  CategoryMeta, InvestmentAsset, InvestmentMovement, OpenFinanceState,
+  Profile, ReserveEntry, Transaction, WishSimulation,
+} from '@/types'
 
 export interface FinanceData {
   profile: Profile
@@ -7,6 +10,8 @@ export interface FinanceData {
   customCategories: CategoryMeta[]
   wishes: WishSimulation[]
   reserveEntries: ReserveEntry[]
+  investments: InvestmentAsset[]
+  investmentMovements: InvestmentMovement[]
 }
 
 /**
@@ -28,6 +33,10 @@ export interface FinanceRepository {
   deleteWish(id: string): Promise<void>
   upsertReserveEntry(entry: ReserveEntry): Promise<void>
   deleteReserveEntry(id: string): Promise<void>
+  upsertInvestment(asset: InvestmentAsset): Promise<void>
+  deleteInvestment(id: string): Promise<void>
+  upsertInvestmentMovement(movement: InvestmentMovement): Promise<void>
+  deleteInvestmentMovement(id: string): Promise<void>
   saveOpenFinance(state: OpenFinanceState): Promise<void>
   /** Restaura o estado inicial (demo no local; limpa os dados no Supabase). */
   reset(): Promise<FinanceData>

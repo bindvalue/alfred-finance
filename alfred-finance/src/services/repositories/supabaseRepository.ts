@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emptyOpenFinance } from '@/services/openFinanceService'
 import type {
-  CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, InvestmentModality,
-  Profile, ReserveEntry, Transaction, TxType, WishSimulation,
+  AssetClass, CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, InvestmentAsset,
+  InvestmentModality, InvestmentMovement, InvestmentMovementType, Profile, ReserveEntry,
+  Transaction, TxType, WishSimulation,
 } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
@@ -51,7 +52,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
   }
 
   async function load(): Promise<FinanceData> {
-    const [p, fx, tx, cs, ac, im, cats, ws, re] = await Promise.all([
+    const [p, fx, tx, cs, ac, im, cats, ws, re, inv, invMov] = await Promise.all([
       db.from('profiles').select('*').eq('id', userId).maybeSingle(),
       db.from('fixed_expenses').select('*').eq('user_id', userId).order('created_at'),
       db.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false }),
@@ -61,8 +62,10 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       db.from('categories').select('*').eq('user_id', userId).order('created_at'),
       db.from('wish_simulations').select('*').eq('user_id', userId).order('updated_at', { ascending: false }),
       db.from('reserve_entries').select('*').eq('user_id', userId).order('date', { ascending: false }).order('created_at', { ascending: false }),
+      db.from('investments').select('*').eq('user_id', userId).order('current_value', { ascending: false }).order('created_at', { ascending: false }),
+      db.from('investment_movements').select('*').eq('user_id', userId).order('date', { ascending: false }).order('created_at', { ascending: false }),
     ])
-    ;[p, fx, tx, cs, ac, im, cats, ws, re].forEach((r) => fail(r.error))
+    ;[p, fx, tx, cs, ac, im, cats, ws, re, inv, invMov].forEach((r) => fail(r.error))
 
     const profile: Profile = p.data
       ? {
@@ -96,6 +99,28 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       })),
       reserveEntries: (re.data ?? []).map<ReserveEntry>((r) => ({
         id: r.id, type: r.type, amount: Number(r.amount), date: r.date, note: r.note ?? '', createdAt: r.created_at,
+      })),
+      investments: (inv.data ?? []).map<InvestmentAsset>((a) => ({
+        id: a.id,
+        name: a.name,
+        ticker: a.ticker ?? '',
+        assetClass: a.asset_class as AssetClass,
+        institution: a.institution ?? '',
+        investedAmount: Number(a.invested_amount),
+        currentValue: Number(a.current_value),
+        expectedYieldPct: Number(a.expected_yield_pct),
+        notes: a.notes ?? '',
+        createdAt: a.created_at,
+        updatedAt: a.updated_at ?? a.created_at,
+      })),
+      investmentMovements: (invMov.data ?? []).map<InvestmentMovement>((m) => ({
+        id: m.id,
+        investmentId: m.investment_id,
+        type: m.type as InvestmentMovementType,
+        amount: Number(m.amount),
+        date: m.date,
+        note: m.note ?? '',
+        createdAt: m.created_at,
       })),
       openFinance: {
         ...emptyOpenFinance,
@@ -183,6 +208,29 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       fail((await db.from('reserve_entries').delete().eq('id', id).eq('user_id', userId)).error)
     },
 
+    async upsertInvestment(a) {
+      fail((await db.from('investments').upsert({
+        id: a.id, user_id: userId, name: a.name, ticker: a.ticker, asset_class: a.assetClass,
+        institution: a.institution, invested_amount: a.investedAmount, current_value: a.currentValue,
+        expected_yield_pct: a.expectedYieldPct, notes: a.notes,
+      })).error)
+    },
+
+    async deleteInvestment(id) {
+      fail((await db.from('investments').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
+    async upsertInvestmentMovement(m) {
+      fail((await db.from('investment_movements').upsert({
+        id: m.id, user_id: userId, investment_id: m.investmentId,
+        type: m.type, amount: m.amount, date: m.date, note: m.note,
+      })).error)
+    },
+
+    async deleteInvestmentMovement(id) {
+      fail((await db.from('investment_movements').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
     async saveOpenFinance(s) {
       await syncSet('of_consents', s.consents.map((c) => ({
         user_id: userId, id: c.id, provider: c.provider, institution: c.institution,
@@ -199,7 +247,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
     },
 
     async reset() {
-      for (const t of ['of_transactions', 'of_accounts', 'of_consents', 'reserve_entries', 'wish_simulations', 'transactions', 'fixed_expenses', 'categories'])
+      for (const t of ['of_transactions', 'of_accounts', 'of_consents', 'investment_movements', 'investments', 'reserve_entries', 'wish_simulations', 'transactions', 'fixed_expenses', 'categories'])
         fail((await db.from(t).delete().eq('user_id', userId)).error)
       fail((await db.from('profiles').upsert({
         id: userId, name: '', monthly_income: 0, current_balance: 0, reserve_goal: 0,

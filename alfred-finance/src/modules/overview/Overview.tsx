@@ -1,11 +1,14 @@
-import { ArrowDownRight, ArrowUpRight, HeartPulse, PiggyBank, Wallet } from 'lucide-react'
-import { Topbar } from '@/components/layout/Layout'
+import { useMemo } from 'react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, HeartPulse, PiggyBank, TrendingUp, Wallet } from 'lucide-react'
+import { Topbar, type ModuleId } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
+import { Button } from '@/components/ui/Button'
 import { Card, CardHeader, Stat } from '@/components/ui/Card'
 import { MonthPicker } from '@/components/ui/MonthPicker'
-import { BalanceChart, CashflowChart, CategoryDonut } from '@/components/charts/Charts'
+import { BalanceChart, CashflowChart, CategoryDonut, PortfolioAllocationChart } from '@/components/charts/Charts'
 import { useFinance } from '@/context/FinanceContext'
 import { useFinanceSummary } from '@/hooks/useFinanceSummary'
+import { analyzePortfolio } from '@/services/financeEngine'
 import { formatBRL, formatPct, monthLabel } from '@/utils/format'
 
 function delta(cur: number, prev: number) {
@@ -13,9 +16,13 @@ function delta(cur: number, prev: number) {
   return ((cur - prev) / prev) * 100
 }
 
-export function Overview() {
-  const { profile, filters, setFilters, categories } = useFinance()
+export function Overview({ onNavigate }: { onNavigate?: (m: ModuleId) => void }) {
+  const { profile, filters, setFilters, categories, investments } = useFinance()
   const { summary, prev, metrics, health, series, balance, advice } = useFinanceSummary()
+  const portfolio = useMemo(
+    () => analyzePortfolio(investments, profile, { includeReserve: true }),
+    [investments, profile],
+  )
   const dExp = delta(summary.expense, prev.expense)
   const tone = { pos: 'text-pos', warn: 'text-warn', neg: 'text-neg' }[health.tone]
   const top = advice.filter((a) => a.level === 'critical' || a.level === 'warning').slice(0, 2)
@@ -73,9 +80,61 @@ export function Overview() {
 
       <section className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
+          <CardHeader
+            title="Onde seu dinheiro está investido"
+            subtitle={
+              portfolio.totalWithReserve > 0
+                ? `${portfolio.assetCount} ${portfolio.assetCount === 1 ? 'ativo' : 'ativos'}${portfolio.reserveValue > 0 ? ' + Pé de meia' : ''}`
+                : 'Distribuição por classe de ativo'
+            }
+            action={
+              <div className="flex items-center gap-2">
+                {portfolio.totalInvested > 0 && (
+                  <Badge tone={portfolio.totalGain >= 0 ? 'pos' : 'neg'} className="money">
+                    {portfolio.totalGain >= 0 ? '+' : ''}{formatPct(portfolio.totalGainPct, 1)}
+                  </Badge>
+                )}
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('investments')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-gold transition hover:underline"
+                  >
+                    Carteira <ArrowRight size={13} />
+                  </button>
+                )}
+              </div>
+            }
+          />
+          <div className="p-5">
+            {portfolio.totalWithReserve > 0 ? (
+              <PortfolioAllocationChart slices={portfolio.allocation} total={portfolio.totalWithReserve} />
+            ) : (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-elevated text-gold">
+                  <TrendingUp size={20} />
+                </div>
+                <div className="text-sm font-medium text-ink">Comece sua carteira de investimentos</div>
+                <p className="mt-1 max-w-xs text-xs text-muted">
+                  Cadastre seus ativos em Renda fixa, Ações, FIIs ou Cripto para visualizar sua alocação aqui.
+                </p>
+                {onNavigate && (
+                  <Button size="sm" variant="secondary" className="mt-3" onClick={() => onNavigate('investments')}>
+                    Montar carteira
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <Card>
           <CardHeader title="Despesas por categoria" subtitle={monthLabel(filters.month, true)} />
           <div className="p-5"><CategoryDonut data={summary.byCategory} categories={categories} /></div>
         </Card>
+      </section>
+
+      <section className="mt-4">
         <Card>
           <CardHeader title="Evolução do saldo" subtitle="Saldo em conta ao fim de cada mês" />
           <div className="p-3"><BalanceChart data={balance} /></div>

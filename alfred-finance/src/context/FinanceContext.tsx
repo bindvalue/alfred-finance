@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
-  CategoryMeta, Filters, OpenFinanceState, Profile, ReserveEntry,
-  Theme, Transaction, TxStatus, TxType, WishSimulation,
+  CategoryMeta, Filters, InvestmentAsset, InvestmentMovement, OpenFinanceState,
+  Profile, ReserveEntry, Theme, Transaction, TxStatus, TxType, WishSimulation,
 } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
@@ -45,6 +45,14 @@ interface FinanceContextValue {
   addReserveEntry: (entry: Omit<ReserveEntry, 'id' | 'createdAt'>) => void
   updateReserveEntry: (entry: ReserveEntry) => void
   removeReserveEntry: (id: string) => void
+  investments: InvestmentAsset[]
+  investmentMovements: InvestmentMovement[]
+  saveInvestment: (
+    asset: Omit<InvestmentAsset, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: string },
+  ) => InvestmentAsset
+  removeInvestment: (id: string) => void
+  addInvestmentMovement: (mov: Omit<InvestmentMovement, 'id' | 'createdAt'>) => void
+  removeInvestmentMovement: (id: string) => void
   filters: Filters
   setFilters: (f: Partial<Filters>) => void
   theme: Theme
@@ -364,6 +372,141 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
           reserveEntries: (d.reserveEntries ?? []).filter((r) => r.id !== id),
         })
         persist(Promise.all([repo.deleteReserveEntry(id), repo.saveProfile(nextProfile)]))
+      },
+      investments: data.investments ?? [],
+      investmentMovements: data.investmentMovements ?? [],
+      saveInvestment: (input) => {
+        const now = new Date().toISOString()
+        const isNew = !input.id
+        const asset: InvestmentAsset = {
+          ...input,
+          id: input.id ?? uid(),
+          name: input.name.trim(),
+          ticker: input.ticker.trim().toUpperCase(),
+          institution: input.institution.trim(),
+          notes: input.notes.trim(),
+          investedAmount: Math.max(0, round2(input.investedAmount)),
+          currentValue: Math.max(0, round2(input.currentValue)),
+          expectedYieldPct: Math.max(0, input.expectedYieldPct),
+          createdAt: input.createdAt ?? now,
+          updatedAt: now,
+        }
+        const initMov: InvestmentMovement | null =
+          isNew && asset.investedAmount > 0
+            ? {
+                id: uid(),
+                investmentId: asset.id,
+                type: 'deposit',
+                amount: asset.investedAmount,
+                date: todayISO(),
+                note: 'Aporte inicial',
+                createdAt: now,
+              }
+            : null
+        const sortAssets = (list: InvestmentAsset[]) =>
+          [...list].sort((a, b) => b.currentValue - a.currentValue)
+        const sortMovs = (list: InvestmentMovement[]) =>
+          [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        setData((d) => {
+          if (!d) return d
+          return {
+            ...d,
+            investments: sortAssets([asset, ...(d.investments ?? []).filter((a) => a.id !== asset.id)]),
+            investmentMovements: initMov
+              ? sortMovs([initMov, ...(d.investmentMovements ?? [])])
+              : (d.investmentMovements ?? []),
+          }
+        })
+        persist((async () => {
+          await repo.upsertInvestment(asset)
+          if (initMov) await repo.upsertInvestmentMovement(initMov)
+        })())
+        return asset
+      },
+      removeInvestment: (id) => {
+        setData((d) => d && {
+          ...d,
+          investments: (d.investments ?? []).filter((a) => a.id !== id),
+          investmentMovements: (d.investmentMovements ?? []).filter((m) => m.investmentId !== id),
+        })
+        persist(repo.deleteInvestment(id))
+      },
+      addInvestmentMovement: (input) => {
+        const asset = (data.investments ?? []).find((a) => a.id === input.investmentId)
+        if (!asset) return
+        const now = new Date().toISOString()
+        const amt = Math.max(0, round2(input.amount))
+        if (!(amt > 0)) return
+        const mov: InvestmentMovement = {
+          ...input,
+          id: uid(),
+          amount: amt,
+          note: input.note.trim(),
+          createdAt: now,
+        }
+        let nextInvested = asset.investedAmount
+        let nextCurrent = asset.currentValue
+        if (mov.type === 'deposit') {
+          nextInvested = round2(asset.investedAmount + amt)
+          nextCurrent = round2(asset.currentValue + amt)
+        } else if (mov.type === 'yield') {
+          nextCurrent = round2(asset.currentValue + amt)
+        } else {
+          nextCurrent = Math.max(0, round2(asset.currentValue - amt))
+          const ratio = asset.currentValue > 0 ? nextCurrent / asset.currentValue : 0
+          nextInvested = Math.max(0, round2(asset.investedAmount * ratio))
+        }
+        const nextAsset: InvestmentAsset = {
+          ...asset,
+          investedAmount: nextInvested,
+          currentValue: nextCurrent,
+          updatedAt: now,
+        }
+        const sortAssets = (list: InvestmentAsset[]) =>
+          [...list].sort((a, b) => b.currentValue - a.currentValue)
+        const sortMovs = (list: InvestmentMovement[]) =>
+          [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        setData((d) => d && {
+          ...d,
+          investments: sortAssets((d.investments ?? []).map((a) => (a.id === nextAsset.id ? nextAsset : a))),
+          investmentMovements: sortMovs([mov, ...(d.investmentMovements ?? [])]),
+        })
+        persist(Promise.all([repo.upsertInvestment(nextAsset), repo.upsertInvestmentMovement(mov)]))
+      },
+      removeInvestmentMovement: (id) => {
+        const mov = (data.investmentMovements ?? []).find((m) => m.id === id)
+        if (!mov) return
+        const asset = (data.investments ?? []).find((a) => a.id === mov.investmentId)
+        const now = new Date().toISOString()
+        let nextAsset: InvestmentAsset | null = null
+        if (asset) {
+          let nextInvested = asset.investedAmount
+          let nextCurrent = asset.currentValue
+          if (mov.type === 'deposit') {
+            nextCurrent = Math.max(0, round2(asset.currentValue - mov.amount))
+            nextInvested = Math.max(0, round2(asset.investedAmount - mov.amount))
+          } else if (mov.type === 'yield') {
+            nextCurrent = Math.max(0, round2(asset.currentValue - mov.amount))
+          } else {
+            nextCurrent = round2(asset.currentValue + mov.amount)
+            nextInvested = round2(asset.investedAmount + mov.amount)
+          }
+          nextAsset = { ...asset, investedAmount: nextInvested, currentValue: nextCurrent, updatedAt: now }
+        }
+        const sortAssets = (list: InvestmentAsset[]) =>
+          [...list].sort((a, b) => b.currentValue - a.currentValue)
+        setData((d) => d && {
+          ...d,
+          investments: nextAsset
+            ? sortAssets((d.investments ?? []).map((a) => (a.id === nextAsset!.id ? nextAsset! : a)))
+            : (d.investments ?? []),
+          investmentMovements: (d.investmentMovements ?? []).filter((m) => m.id !== id),
+        })
+        persist(
+          nextAsset
+            ? Promise.all([repo.deleteInvestmentMovement(id), repo.upsertInvestment(nextAsset)])
+            : repo.deleteInvestmentMovement(id),
+        )
       },
       filters, setFilters, theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),

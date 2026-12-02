@@ -229,3 +229,39 @@ export interface ReserveEntry {
   note: string
   createdAt: string
 }
+
+/* ---------- Carteira de Investimentos ---------- */
+export type AssetClass =
+  | 'fixed_income'
+  | 'stocks'
+  | 'fiis'
+  | 'crypto'
+  | 'etf'
+  | 'international'
+  | 'other'
+
+export interface InvestmentAsset {
+  id: string
+  name: string
+  ticker: string
+  assetClass: AssetClass
+  institution: string
+  investedAmount: number
+  currentValue: number
+  expectedYieldPct: number
+  notes: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type InvestmentMovementType = 'deposit' | 'withdraw' | 'yield'
+
+export interface InvestmentMovement {
+  id: string
+  investmentId: string
+  type: InvestmentMovementType
+  amount: number
+  date: string // YYYY-MM-DD
+  note: string
+  createdAt: string
+}

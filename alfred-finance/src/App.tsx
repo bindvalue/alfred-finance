@@ -6,6 +6,7 @@ import { PageTransition } from '@/components/layout/PageTransition'
 import { Overview } from '@/modules/overview/Overview'
 import { Transactions } from '@/modules/transactions/Transactions'
 import { Reserves } from '@/modules/reserves/Reserves'
+import { Investments } from '@/modules/investments/Investments'
 import { ProfileModule } from '@/modules/profile/ProfileModule'
 import { Advisor } from '@/modules/advisor/Advisor'
 import { WishSimulator } from '@/modules/wish-simulator/WishSimulator'
@@ -25,9 +26,10 @@ function Shell() {
         <Container>
           <PageTransition pageKey={active} render={(k) => (
             <>
-              {k === 'overview' && <Overview />}
+              {k === 'overview' && <Overview onNavigate={setActive} />}
               {k === 'transactions' && <Transactions />}
               {k === 'reserves' && <Reserves />}
+              {k === 'investments' && <Investments />}
               {k === 'profile' && <ProfileModule />}
               {k === 'advisor' && <Advisor />}
               {k === 'wish' && <WishSimulator />}

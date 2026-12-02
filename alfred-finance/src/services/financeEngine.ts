@@ -1,6 +1,6 @@
 import type {
-  Advice, CategoryId, Filters, FixedExpense, InvestmentModality, Profile, ProjectionPoint,
-  Transaction, Verdict, WishAlternative, WishInput, WishPaymentMode, WishResult,
+  Advice, AssetClass, CategoryId, Filters, FixedExpense, InvestmentAsset, InvestmentModality,
+  Profile, ProjectionPoint, Transaction, Verdict, WishAlternative, WishInput, WishPaymentMode, WishResult,
 } from '@/types'
 import { addMonths, currentMonth, dateInMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO, uid } from '@/utils/format'
 
@@ -1313,5 +1313,134 @@ export function analyzeReserve(txs: Transaction[], profile: Profile, opts: Reser
     projection,
     growth,
     insights,
+  }
+}
+
+/* ---------- Carteira de Investimentos ---------- */
+export interface AssetClassMeta {
+  id: AssetClass
+  label: string
+  color: string
+  defaultYieldPct: number
+}
+
+export const ASSET_CLASSES: AssetClassMeta[] = [
+  { id: 'fixed_income', label: 'Renda fixa', color: '#D4AF5A', defaultYieldPct: 0.88 },
+  { id: 'stocks', label: 'Ações', color: '#50C882', defaultYieldPct: 1.05 },
+  { id: 'fiis', label: 'FIIs', color: '#5AA0E8', defaultYieldPct: 0.90 },
+  { id: 'crypto', label: 'Cripto', color: '#A982F5', defaultYieldPct: 1.50 },
+  { id: 'etf', label: 'ETFs / Fundos', color: '#E88B5A', defaultYieldPct: 0.95 },
+  { id: 'international', label: 'Internacional', color: '#4FC3C3', defaultYieldPct: 0.90 },
+  { id: 'other', label: 'Outros', color: '#9898A0', defaultYieldPct: 0.85 },
+]
+
+export function assetClassMeta(cls: AssetClass): AssetClassMeta {
+  return ASSET_CLASSES.find((c) => c.id === cls) ?? ASSET_CLASSES[ASSET_CLASSES.length - 1]
+}
+
+export interface AllocationSlice {
+  id: string
+  label: string
+  color: string
+  value: number
+  sharePct: number
+  count: number
+  invested: number
+  gain: number
+}
+
+export interface PortfolioSummary {
+  totalValue: number
+  totalInvested: number
+  totalGain: number
+  totalGainPct: number
+  estimatedMonthlyYield: number
+  weightedYieldPct: number
+  assetCount: number
+  classCount: number
+  reserveValue: number
+  totalWithReserve: number
+  allocation: AllocationSlice[]
+  portfolioAllocation: AllocationSlice[]
+}
+
+export function analyzePortfolio(
+  investments: InvestmentAsset[],
+  profile: Profile,
+  opts?: { includeReserve?: boolean },
+): PortfolioSummary {
+  const totalValue = sum(investments.map((a) => Math.max(a.currentValue, 0)))
+  const totalInvested = sum(investments.map((a) => Math.max(a.investedAmount, 0)))
+  const totalGain = totalValue - totalInvested
+  const totalGainPct = totalInvested > 0 ? (totalGain / totalInvested) * 100 : 0
+  const estimatedMonthlyYield = sum(
+    investments.map((a) => Math.max(a.currentValue, 0) * (Math.max(a.expectedYieldPct, 0) / 100)),
+  )
+  const weightedYieldPct = totalValue > 0 ? (estimatedMonthlyYield / totalValue) * 100 : 0
+
+  const byClass = new Map<AssetClass, { value: number; invested: number; count: number }>()
+  investments.forEach((a) => {
+    const val = Math.max(a.currentValue, 0)
+    const inv = Math.max(a.investedAmount, 0)
+    const cur = byClass.get(a.assetClass) ?? { value: 0, invested: 0, count: 0 }
+    byClass.set(a.assetClass, { value: cur.value + val, invested: cur.invested + inv, count: cur.count + 1 })
+  })
+
+  const classCount = [...byClass.values()].filter((v) => v.value > 0 || v.count > 0).length
+  const portfolioAllocation: AllocationSlice[] = [...byClass.entries()]
+    .filter(([, g]) => g.value > 0)
+    .map(([cls, g]) => {
+      const meta = assetClassMeta(cls)
+      return {
+        id: cls,
+        label: meta.label,
+        color: meta.color,
+        value: g.value,
+        sharePct: totalValue > 0 ? (g.value / totalValue) * 100 : 0,
+        count: g.count,
+        invested: g.invested,
+        gain: g.value - g.invested,
+      }
+    })
+    .sort((a, b) => b.value - a.value)
+
+  const reserveValue = Math.max(profile.reserveCurrent, 0)
+  const includeReserve = opts?.includeReserve !== false && reserveValue > 0
+  const totalWithReserve = totalValue + (includeReserve ? reserveValue : 0)
+
+  const rawCombined: Omit<AllocationSlice, 'sharePct'>[] = [
+    ...portfolioAllocation.map(({ sharePct: _, ...rest }) => rest),
+    ...(includeReserve
+      ? [
+          {
+            id: 'reserve',
+            label: 'Pé de meia',
+            color: '#E5B85B',
+            value: reserveValue,
+            count: 1,
+            invested: reserveValue,
+            gain: 0,
+          },
+        ]
+      : []),
+  ]
+
+  const allocation: AllocationSlice[] = rawCombined
+    .map((s) => ({ ...s, sharePct: totalWithReserve > 0 ? (s.value / totalWithReserve) * 100 : 0 }))
+    .sort((a, b) => b.value - a.value)
+
+  return {
+    totalValue,
+    totalInvested,
+    totalGain,
+    totalGainPct,
+    estimatedMonthlyYield,
+    weightedYieldPct,
+    assetCount: investments.length,
+    classCount,
+    reserveValue,
+    totalWithReserve,
+    allocation,
+    portfolioAllocation,
   }
 }
