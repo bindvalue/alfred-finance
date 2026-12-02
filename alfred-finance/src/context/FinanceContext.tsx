@@ -11,6 +11,8 @@ import { Splash } from '@/context/AuthContext'
 import { currentMonth, todayISO, uid } from '@/utils/format'
 
 const round2 = (n: number) => Math.round(n * 100) / 100
+const round4 = (n: number) => Math.round(n * 10000) / 10000
+const round6 = (n: number) => Math.round(n * 1000000) / 1000000
 const signedImpact = (t: Pick<Transaction, 'type' | 'amount' | 'status'>) =>
   t.status === 'paid' ? (t.type === 'income' ? t.amount : -t.amount) : 0
 
@@ -378,6 +380,11 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       saveInvestment: (input) => {
         const now = new Date().toISOString()
         const isNew = !input.id
+        const inv = Math.max(0, round2(input.investedAmount))
+        const qty = Math.max(0, round6(input.quantity ?? 0))
+        const unit = Math.max(0, round4(input.unitPrice ?? 0))
+        const rawCur = Math.max(0, round2(input.currentValue))
+        const cur = qty > 0 && unit > 0 ? round2(qty * unit) : rawCur === 0 && inv > 0 ? inv : rawCur
         const asset: InvestmentAsset = {
           ...input,
           id: input.id ?? uid(),
@@ -385,8 +392,10 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
           ticker: input.ticker.trim().toUpperCase(),
           institution: input.institution.trim(),
           notes: input.notes.trim(),
-          investedAmount: Math.max(0, round2(input.investedAmount)),
-          currentValue: Math.max(0, round2(input.currentValue)),
+          investedAmount: inv,
+          currentValue: cur,
+          quantity: qty,
+          unitPrice: unit,
           expectedYieldPct: Math.max(0, input.expectedYieldPct),
           createdAt: input.createdAt ?? now,
           updatedAt: now,
@@ -446,20 +455,25 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         }
         let nextInvested = asset.investedAmount
         let nextCurrent = asset.currentValue
+        let nextQty = asset.quantity ?? 0
+        const unit = asset.unitPrice ?? 0
         if (mov.type === 'deposit') {
           nextInvested = round2(asset.investedAmount + amt)
           nextCurrent = round2(asset.currentValue + amt)
+          if (unit > 0) nextQty = round6(nextQty + amt / unit)
         } else if (mov.type === 'yield') {
           nextCurrent = round2(asset.currentValue + amt)
         } else {
           nextCurrent = Math.max(0, round2(asset.currentValue - amt))
           const ratio = asset.currentValue > 0 ? nextCurrent / asset.currentValue : 0
           nextInvested = Math.max(0, round2(asset.investedAmount * ratio))
+          if (nextQty > 0) nextQty = Math.max(0, round6(nextQty * ratio))
         }
         const nextAsset: InvestmentAsset = {
           ...asset,
           investedAmount: nextInvested,
           currentValue: nextCurrent,
+          quantity: nextQty,
           updatedAt: now,
         }
         const sortAssets = (list: InvestmentAsset[]) =>
@@ -482,16 +496,26 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         if (asset) {
           let nextInvested = asset.investedAmount
           let nextCurrent = asset.currentValue
+          let nextQty = asset.quantity ?? 0
+          const unit = asset.unitPrice ?? 0
           if (mov.type === 'deposit') {
             nextCurrent = Math.max(0, round2(asset.currentValue - mov.amount))
             nextInvested = Math.max(0, round2(asset.investedAmount - mov.amount))
+            if (unit > 0 && nextQty > 0) nextQty = Math.max(0, round6(nextQty - mov.amount / unit))
           } else if (mov.type === 'yield') {
             nextCurrent = Math.max(0, round2(asset.currentValue - mov.amount))
           } else {
             nextCurrent = round2(asset.currentValue + mov.amount)
             nextInvested = round2(asset.investedAmount + mov.amount)
+            if (unit > 0) nextQty = round6(nextQty + mov.amount / unit)
           }
-          nextAsset = { ...asset, investedAmount: nextInvested, currentValue: nextCurrent, updatedAt: now }
+          nextAsset = {
+            ...asset,
+            investedAmount: nextInvested,
+            currentValue: nextCurrent,
+            quantity: nextQty,
+            updatedAt: now,
+          }
         }
         const sortAssets = (list: InvestmentAsset[]) =>
           [...list].sort((a, b) => b.currentValue - a.currentValue)

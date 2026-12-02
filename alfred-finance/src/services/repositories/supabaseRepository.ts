@@ -108,6 +108,8 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         institution: a.institution ?? '',
         investedAmount: Number(a.invested_amount),
         currentValue: Number(a.current_value),
+        quantity: Number(a.quantity ?? 0),
+        unitPrice: Number(a.unit_price ?? 0),
         expectedYieldPct: Number(a.expected_yield_pct),
         notes: a.notes ?? '',
         createdAt: a.created_at,
@@ -212,6 +214,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       fail((await db.from('investments').upsert({
         id: a.id, user_id: userId, name: a.name, ticker: a.ticker, asset_class: a.assetClass,
         institution: a.institution, invested_amount: a.investedAmount, current_value: a.currentValue,
+        quantity: a.quantity ?? 0, unit_price: a.unitPrice ?? 0,
         expected_yield_pct: a.expectedYieldPct, notes: a.notes,
       })).error)
     },

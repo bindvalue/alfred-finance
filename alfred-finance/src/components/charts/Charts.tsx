@@ -179,30 +179,32 @@ export function ReserveChart({
 }
 
 export function PortfolioAllocationChart({
-  slices, total, centerLabel = 'Total investido',
+  slices, total, centerLabel = 'Total investido', layout = 'row',
 }: {
   slices: AllocationSlice[]
   total: number
   centerLabel?: string
+  layout?: 'row' | 'column'
 }) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const hovered = slices.find((s) => s.id === activeId) ?? null
+  const isCol = layout === 'column'
 
   if (!slices.length || total <= 0) {
     return <p className="py-16 text-center text-sm text-muted">Nenhum valor investido registrado ainda.</p>
   }
 
   return (
-    <div className="flex flex-col items-center gap-5 sm:flex-row">
-      <div className="relative h-52 w-52 shrink-0">
+    <div className={isCol ? 'flex flex-col items-center gap-4' : 'flex flex-col items-center gap-5 sm:flex-row'}>
+      <div className={isCol ? 'relative h-48 w-48 shrink-0' : 'relative h-44 w-44 shrink-0'}>
         <ResponsiveContainer>
           <PieChart>
             <Pie
               data={slices}
               dataKey="value"
               nameKey="label"
-              innerRadius={64}
-              outerRadius={90}
+              innerRadius={isCol ? 62 : 56}
+              outerRadius={isCol ? 88 : 80}
               paddingAngle={slices.length > 1 ? 3 : 0}
               cornerRadius={6}
               stroke="none"

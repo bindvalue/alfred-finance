@@ -248,6 +248,8 @@ export interface InvestmentAsset {
   institution: string
   investedAmount: number
   currentValue: number
+  quantity?: number
+  unitPrice?: number
   expectedYieldPct: number
   notes: string
   createdAt: string

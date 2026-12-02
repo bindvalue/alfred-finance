@@ -19,6 +19,8 @@ import type { AssetClass, InvestmentAsset, InvestmentMovementType } from '@/type
 import { formatBRL, formatDate, formatPct, todayISO } from '@/utils/format'
 import { cn } from '@/utils/cn'
 
+const QUOTED_CLASSES = new Set<AssetClass>(['stocks', 'fiis', 'crypto', 'etf', 'international'])
+
 const MOV_META: Record<InvestmentMovementType, { label: string; verb: string; tone: 'pos' | 'neg' | 'gold' }> = {
   deposit: { label: 'Aporte', verb: 'Novo aporte', tone: 'pos' },
   yield: { label: 'Rendimento', verb: 'Lançar rendimento', tone: 'gold' },
@@ -40,9 +42,12 @@ export function Investments() {
   const [ticker, setTicker] = useState('')
   const [assetClass, setAssetClass] = useState<AssetClass>('stocks')
   const [institution, setInstitution] = useState('')
+  const [valuationMode, setValuationMode] = useState<'units' | 'total'>('units')
   const [investedAmount, setInvestedAmount] = useState('')
   const [currentValue, setCurrentValue] = useState('')
   const [syncedCurrent, setSyncedCurrent] = useState(true)
+  const [quantityStr, setQuantityStr] = useState('')
+  const [unitPriceStr, setUnitPriceStr] = useState('')
   const [expectedYieldPct, setExpectedYieldPct] = useState('1.05')
   const [notes, setNotes] = useState('')
 
@@ -70,23 +75,30 @@ export function Investments() {
     setTicker('')
     setAssetClass('stocks')
     setInstitution('')
+    setValuationMode('units')
     setInvestedAmount('')
     setCurrentValue('')
     setSyncedCurrent(true)
+    setQuantityStr('')
+    setUnitPriceStr('')
     setExpectedYieldPct('1.05')
     setNotes('')
     setAssetModal(true)
   }
 
   const openEditAsset = (a: InvestmentAsset) => {
+    const usesUnits = (a.quantity ?? 0) > 0 || (a.unitPrice ?? 0) > 0
     setEditingAsset(a)
     setName(a.name)
     setTicker(a.ticker)
     setAssetClass(a.assetClass)
     setInstitution(a.institution)
+    setValuationMode(usesUnits ? 'units' : 'total')
     setInvestedAmount(String(a.investedAmount))
     setCurrentValue(String(a.currentValue))
     setSyncedCurrent(false)
+    setQuantityStr(a.quantity ? String(a.quantity) : '')
+    setUnitPriceStr(a.unitPrice ? String(a.unitPrice) : '')
     setExpectedYieldPct(String(a.expectedYieldPct))
     setNotes(a.notes)
     setAssetModal(true)
@@ -96,13 +108,37 @@ export function Investments() {
     setAssetClass(cls)
     if (!editingAsset) {
       setExpectedYieldPct(String(assetClassMeta(cls).defaultYieldPct))
+      setValuationMode(QUOTED_CLASSES.has(cls) ? 'units' : 'total')
     }
   }
 
+  // Cálculo ao vivo para o modo cotas × preço unitário no modal
+  const draftInv = Math.max(0, Number(investedAmount) || 0)
+  const draftUnit = Math.max(0, Number(unitPriceStr) || 0)
+  const typedQty = Math.max(0, Number(quantityStr) || 0)
+  const suggestedQty = useMemo(() => {
+    if (!(draftInv > 0 && draftUnit > 0)) return 0
+    return assetClass === 'crypto'
+      ? Math.round((draftInv / draftUnit) * 1000000) / 1000000
+      : Math.floor(draftInv / draftUnit)
+  }, [draftInv, draftUnit, assetClass])
+
+  const effectiveQty = valuationMode === 'units' ? (typedQty > 0 ? typedQty : suggestedQty) : 0
+  const previewCurrent = useMemo(() => {
+    if (valuationMode === 'units') {
+      if (effectiveQty > 0 && draftUnit > 0) return Math.round(effectiveQty * draftUnit * 100) / 100
+      return draftInv
+    }
+    const rawCur = Math.max(0, Number(currentValue) || 0)
+    return syncedCurrent || (rawCur === 0 && draftInv > 0) ? draftInv : rawCur
+  }, [valuationMode, effectiveQty, draftUnit, draftInv, currentValue, syncedCurrent])
+
+  const previewGain = previewCurrent - draftInv
+  const previewGainPct = draftInv > 0 ? (previewGain / draftInv) * 100 : 0
+  const avgUnitPrice = effectiveQty > 0 && draftInv > 0 ? draftInv / effectiveQty : 0
+
   const submitAsset = () => {
     if (!name.trim()) return
-    const inv = Math.max(0, Number(investedAmount) || 0)
-    const cur = syncedCurrent ? inv : Math.max(0, Number(currentValue) || 0)
     const yld = Math.max(0, Math.min(50, Number(expectedYieldPct) || 0))
     saveInvestment({
       id: editingAsset?.id,
@@ -111,8 +147,10 @@ export function Investments() {
       ticker,
       assetClass,
       institution,
-      investedAmount: inv,
-      currentValue: cur,
+      investedAmount: draftInv,
+      currentValue: previewCurrent,
+      quantity: valuationMode === 'units' ? effectiveQty : 0,
+      unitPrice: valuationMode === 'units' ? draftUnit : 0,
       expectedYieldPct: yld,
       notes,
     })
@@ -256,7 +294,7 @@ export function Investments() {
         <Card className="flex flex-col overflow-hidden lg:col-span-7">
           <CardHeader
             title="Meus ativos"
-            subtitle="Clique em + para aportar ou use o menu para lançar rendimentos"
+            subtitle="Clique em + para aportar ou edite cotas e saldo"
             action={
               investments.length > 0 ? (
                 <div className="flex flex-wrap gap-1 rounded-xl border border-line bg-elevated p-0.5 text-[11px]">
@@ -296,7 +334,7 @@ export function Investments() {
                 </div>
                 <div className="text-sm font-medium text-ink">Sua carteira ainda está vazia</div>
                 <p className="mt-1 max-w-sm text-xs text-muted">
-                  Adicione ativos como CDBs, Tesouro, Ações, FIIs ou Cripto para acompanhar seus aportes, rentabilidade e o gráfico de alocação na tela inicial.
+                  Adicione ativos como CDBs, Tesouro, Ações, FIIs ou Cripto para acompanhar seus aportes, cotas, rentabilidade e o gráfico de alocação na tela inicial.
                 </p>
                 <Button size="sm" className="mt-4" onClick={openNewAsset}>
                   <Plus size={14} />Cadastrar primeiro ativo
@@ -311,6 +349,8 @@ export function Investments() {
                   const gain = a.currentValue - a.investedAmount
                   const gainPct = a.investedAmount > 0 ? (gain / a.investedAmount) * 100 : 0
                   const share = portfolio.totalValue > 0 ? (a.currentValue / portfolio.totalValue) * 100 : 0
+                  const qty = a.quantity ?? 0
+                  const unit = a.unitPrice ?? 0
                   return (
                     <li key={a.id} className="flex items-center gap-3.5 px-5 py-3.5 transition hover:bg-elevated/40">
                       <span className="h-10 w-1 shrink-0 rounded-full" style={{ background: meta.color }} />
@@ -323,6 +363,11 @@ export function Investments() {
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
                           {a.institution && <span>{a.institution} ·</span>}
+                          {qty > 0 && unit > 0 && (
+                            <span>
+                              {qty.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} cotas × {formatBRL(unit)} ·
+                            </span>
+                          )}
                           <span>Aportado <b className="money text-ink">{formatBRL(a.investedAmount)}</b></span>
                           <span>· {formatPct(share, 1)} da carteira</span>
                           <span>· ~{formatPct(a.expectedYieldPct, 2)} a.m.</span>
@@ -353,7 +398,7 @@ export function Investments() {
                           { label: 'Novo aporte', icon: <ArrowUpRight size={14} />, onClick: () => openMovement(a.id, 'deposit') },
                           { label: 'Lançar rendimento', icon: <Sparkles size={14} />, onClick: () => openMovement(a.id, 'yield') },
                           { label: 'Registrar resgate', icon: <ArrowDownLeft size={14} />, onClick: () => openMovement(a.id, 'withdraw') },
-                          { label: 'Editar ativo', icon: <Pencil size={14} />, onClick: () => openEditAsset(a) },
+                          { label: 'Atualizar cotação / saldo', icon: <Pencil size={14} />, onClick: () => openEditAsset(a) },
                           { label: 'Excluir ativo', icon: <Trash2 size={14} />, danger: true, onClick: () => removeInvestment(a.id) },
                         ]}
                       />
@@ -377,6 +422,7 @@ export function Investments() {
                 slices={portfolio.allocation}
                 total={portfolio.totalWithReserve}
                 centerLabel="Total alocado"
+                layout="column"
               />
             </div>
           </Card>
@@ -484,7 +530,7 @@ export function Investments() {
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex.: Tesouro IPCA+ 2035, Itaú, Bitcoin…"
+              placeholder="Ex.: Tesouro IPCA+ 2035, MXRF11, Itaú…"
             />
             <Input
               label="Corretora / banco (opcional)"
@@ -494,28 +540,107 @@ export function Investments() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Input
-              label="Total aportado"
-              money
-              value={investedAmount}
-              onChange={(e) => {
-                const v = e.target.value
-                setInvestedAmount(v)
-                if (syncedCurrent) setCurrentValue(v)
-              }}
-              placeholder="0,00"
-            />
-            <Input
-              label="Valor atual"
-              money
-              value={currentValue}
-              onChange={(e) => {
-                setSyncedCurrent(false)
-                setCurrentValue(e.target.value)
-              }}
-              placeholder="0,00"
-            />
+          {/* Seletor de cálculo: Cotas × Preço unitário vs. Saldo total */}
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-muted">Como informar o valor deste ativo</div>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-elevated p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setValuationMode('units')}
+                className={cn(
+                  'rounded-[10px] py-1.5 transition',
+                  valuationMode === 'units' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink',
+                )}
+              >
+                Por cotas × preço atual
+              </button>
+              <button
+                type="button"
+                onClick={() => setValuationMode('total')}
+                className={cn(
+                  'rounded-[10px] py-1.5 transition',
+                  valuationMode === 'total' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink',
+                )}
+              >
+                Por saldo total aplicado
+              </button>
+            </div>
+          </div>
+
+          {valuationMode === 'units' ? (
+            <div className="space-y-3 rounded-2xl border border-line/80 bg-elevated/35 p-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Input
+                  label="Total investido"
+                  money
+                  value={investedAmount}
+                  onChange={(e) => setInvestedAmount(e.target.value)}
+                  placeholder="0,00"
+                />
+                <Input
+                  label="Qtd. de cotas"
+                  type="number"
+                  step={assetClass === 'crypto' ? '0.000001' : '1'}
+                  min={0}
+                  value={quantityStr}
+                  onChange={(e) => setQuantityStr(e.target.value)}
+                  placeholder={suggestedQty > 0 ? String(suggestedQty) : '0'}
+                />
+                <Input
+                  label="Preço da cota"
+                  money
+                  step="0.0001"
+                  value={unitPriceStr}
+                  onChange={(e) => setUnitPriceStr(e.target.value)}
+                  placeholder="0,00"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5 text-xs">
+                <div>
+                  <span className="text-muted">Posição atual: </span>
+                  <b className="money text-ink">{formatBRL(previewCurrent)}</b>
+                  {avgUnitPrice > 0 && (
+                    <span className="ml-2 text-muted">
+                      (PM {formatBRL(avgUnitPrice)})
+                    </span>
+                  )}
+                </div>
+                {draftInv > 0 && (
+                  <span className={cn('money font-medium', previewGain >= 0 ? 'text-pos' : 'text-neg')}>
+                    {previewGain >= 0 ? '+' : '−'} {formatBRL(Math.abs(previewGain))} ({previewGain >= 0 ? '+' : ''}
+                    {formatPct(previewGainPct, 1)})
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line/80 bg-elevated/35 p-3.5 sm:grid-cols-2">
+              <Input
+                label="Total aportado"
+                money
+                value={investedAmount}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setInvestedAmount(v)
+                  if (syncedCurrent) setCurrentValue(v)
+                }}
+                placeholder="0,00"
+              />
+              <Input
+                label="Saldo total atual"
+                money
+                value={currentValue}
+                onChange={(e) => {
+                  setSyncedCurrent(false)
+                  setCurrentValue(e.target.value)
+                }}
+                placeholder={investedAmount || '0,00'}
+                hint="Valor total hoje. Em branco = igual ao aportado."
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
               label="Rendimento est."
               type="number"
@@ -526,17 +651,15 @@ export function Investments() {
               value={expectedYieldPct}
               onChange={(e) => setExpectedYieldPct(e.target.value)}
             />
+            <Field label="Observações">
+              <input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Objetivo, vencimento…"
+                className={fieldClass}
+              />
+            </Field>
           </div>
-
-          <Field label="Observações">
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Objetivo, vencimento, preço médio…"
-              className={cn(fieldClass, 'h-auto resize-y py-2')}
-            />
-          </Field>
         </div>
       </Modal>
 

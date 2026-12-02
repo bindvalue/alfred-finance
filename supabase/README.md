@@ -23,6 +23,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 13 | `20261202104500_fixed_items_type.sql` | Tipo `'expense'` ou `'income'` em `fixed_expenses` para entradas fixas previstas |
 | 14 | `20261202125500_reserve_investment_plan.sql` | Aporte mensal planejado, modalidade e taxa % a.m. em `profiles` |
 | 15 | `20261202131500_investments_portfolio.sql` | Carteira de investimentos (`investments`) e movimentações (`investment_movements`), RLS |
+| 16 | `20261202134500_investments_units_and_price.sql` | Quantidade de cotas (`quantity`) e preço unitário (`unit_price`) em `investments` |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -32,7 +33,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–15 (02/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–16 (02/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou
