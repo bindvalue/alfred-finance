@@ -44,9 +44,10 @@ interface FinanceContextValue {
   saveWish: (wish: Omit<WishSimulation, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: string }) => WishSimulation
   removeWish: (id: string) => void
   reserveEntries: ReserveEntry[]
-  addReserveEntry: (entry: Omit<ReserveEntry, 'id' | 'createdAt'>) => void
+  addReserveEntry: (entry: Omit<ReserveEntry, 'id' | 'createdAt'>, options?: { adjustBalance?: boolean }) => void
   updateReserveEntry: (entry: ReserveEntry) => void
   removeReserveEntry: (id: string) => void
+  reconcileReserve: (mode: 'sync_balance' | 'record_adjustment') => void
   investments: InvestmentAsset[]
   investmentMovements: InvestmentMovement[]
   saveInvestment: (
@@ -332,13 +333,28 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         persist(repo.deleteWish(id))
       },
       reserveEntries: data.reserveEntries ?? [],
-      addReserveEntry: (input) => {
-        const entry: ReserveEntry = { ...input, id: uid(), note: input.note.trim(), createdAt: new Date().toISOString() }
-        const signed = entry.type === 'deposit' ? entry.amount : -entry.amount
-        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent + signed) * 100) / 100)
-        const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
+      addReserveEntry: (input, options) => {
+        const adjustBalance = options?.adjustBalance ?? true
+        const entry: ReserveEntry = {
+          ...input,
+          id: uid(),
+          note: input.note.trim(),
+          source: input.source ?? 'manual',
+          createdAt: new Date().toISOString(),
+        }
         const sortDesc = (list: ReserveEntry[]) =>
           [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        if (!adjustBalance) {
+          setData((d) => d && {
+            ...d,
+            reserveEntries: sortDesc([entry, ...(d.reserveEntries ?? [])]),
+          })
+          persist(repo.upsertReserveEntry(entry))
+          return
+        }
+        const signed = entry.type === 'deposit' ? entry.amount : -entry.amount
+        const nextReserve = Math.max(0, round2(data.profile.reserveCurrent + signed))
+        const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
         setData((d) => d && {
           ...d,
           profile: nextProfile,
@@ -351,9 +367,13 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         const prevSigned = prev ? (prev.type === 'deposit' ? prev.amount : -prev.amount) : 0
         const nextSigned = updated.type === 'deposit' ? updated.amount : -updated.amount
         const delta = nextSigned - prevSigned
-        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent + delta) * 100) / 100)
+        const nextReserve = Math.max(0, round2(data.profile.reserveCurrent + delta))
         const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
-        const clean: ReserveEntry = { ...updated, note: updated.note.trim() }
+        const clean: ReserveEntry = {
+          ...updated,
+          note: updated.note.trim(),
+          source: updated.source ?? prev?.source ?? 'manual',
+        }
         const sortDesc = (list: ReserveEntry[]) =>
           [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
         setData((d) => d && {
@@ -366,7 +386,7 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       removeReserveEntry: (id) => {
         const prev = (data.reserveEntries ?? []).find((r) => r.id === id)
         const prevSigned = prev ? (prev.type === 'deposit' ? prev.amount : -prev.amount) : 0
-        const nextReserve = Math.max(0, Math.round((data.profile.reserveCurrent - prevSigned) * 100) / 100)
+        const nextReserve = Math.max(0, round2(data.profile.reserveCurrent - prevSigned))
         const nextProfile = { ...data.profile, reserveCurrent: nextReserve }
         setData((d) => d && {
           ...d,
@@ -374,6 +394,36 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
           reserveEntries: (d.reserveEntries ?? []).filter((r) => r.id !== id),
         })
         persist(Promise.all([repo.deleteReserveEntry(id), repo.saveProfile(nextProfile)]))
+      },
+      reconcileReserve: (mode) => {
+        const entries = data.reserveEntries ?? []
+        const deposited = entries.filter((e) => e.type === 'deposit').reduce((a, e) => a + e.amount, 0)
+        const withdrawn = entries.filter((e) => e.type === 'withdraw').reduce((a, e) => a + e.amount, 0)
+        const ledgerNet = Math.max(0, round2(deposited - withdrawn))
+        const diff = round2(data.profile.reserveCurrent - ledgerNet)
+        if (Math.abs(diff) < 0.01) return
+        if (mode === 'sync_balance') {
+          const nextProfile = { ...data.profile, reserveCurrent: ledgerNet }
+          patch({ profile: nextProfile })
+          persist(repo.saveProfile(nextProfile))
+          return
+        }
+        const entry: ReserveEntry = {
+          id: uid(),
+          type: diff > 0 ? 'deposit' : 'withdraw',
+          amount: Math.abs(diff),
+          date: todayISO(),
+          note: 'Ajuste de conciliação',
+          source: 'manual',
+          createdAt: new Date().toISOString(),
+        }
+        const sortDesc = (list: ReserveEntry[]) =>
+          [...list].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        setData((d) => d && {
+          ...d,
+          reserveEntries: sortDesc([entry, ...(d.reserveEntries ?? [])]),
+        })
+        persist(repo.upsertReserveEntry(entry))
       },
       investments: data.investments ?? [],
       investmentMovements: data.investmentMovements ?? [],
@@ -397,6 +447,7 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
           quantity: qty,
           unitPrice: unit,
           expectedYieldPct: Math.max(0, input.expectedYieldPct),
+          source: input.source ?? 'manual',
           createdAt: input.createdAt ?? now,
           updatedAt: now,
         }
@@ -409,6 +460,7 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
                 amount: asset.investedAmount,
                 date: todayISO(),
                 note: 'Aporte inicial',
+                source: 'manual',
                 createdAt: now,
               }
             : null
@@ -451,6 +503,7 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
           id: uid(),
           amount: amt,
           note: input.note.trim(),
+          source: input.source ?? 'manual',
           createdAt: now,
         }
         let nextInvested = asset.investedAmount

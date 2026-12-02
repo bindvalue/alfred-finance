@@ -3,7 +3,7 @@ import { emptyOpenFinance } from '@/services/openFinanceService'
 import type {
   AssetClass, CategoryId, CategoryMeta, ExternalTransaction, FixedExpense, InvestmentAsset,
   InvestmentModality, InvestmentMovement, InvestmentMovementType, Profile, ReserveEntry,
-  Transaction, TxType, WishSimulation,
+  Transaction, TxSource, TxType, WishSimulation,
 } from '@/types'
 import type { FinanceData, FinanceRepository } from './types'
 
@@ -11,6 +11,7 @@ import type { FinanceData, FinanceRepository } from './types'
 export const emptyProfile: Profile = {
   name: '', monthlyIncome: 0, currentBalance: 0, reserveGoal: 0, reserveCurrent: 0,
   reserveMonthlyContribution: 0, reserveModality: 'cdb', reserveYieldPct: 0.88,
+  reserveSource: 'manual', balanceSource: 'manual',
   fixedExpenses: [], estimates: {},
 }
 
@@ -74,6 +75,11 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
           reserveMonthlyContribution: Number(p.data.reserve_monthly_contribution ?? 0),
           reserveModality: (p.data.reserve_modality ?? 'cdb') as InvestmentModality,
           reserveYieldPct: Number(p.data.reserve_yield_pct ?? 0.88),
+          reserveSource: (p.data.reserve_source ?? 'manual') as TxSource,
+          reserveAccountId: p.data.reserve_account_id ?? undefined,
+          reserveSyncedAt: p.data.reserve_synced_at ?? undefined,
+          balanceSource: (p.data.balance_source ?? 'manual') as TxSource,
+          balanceSyncedAt: p.data.balance_synced_at ?? undefined,
           estimates: p.data.estimates ?? {},
           fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({
             id: f.id,
@@ -98,7 +104,15 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         createdAt: w.created_at, updatedAt: w.updated_at ?? w.created_at,
       })),
       reserveEntries: (re.data ?? []).map<ReserveEntry>((r) => ({
-        id: r.id, type: r.type, amount: Number(r.amount), date: r.date, note: r.note ?? '', createdAt: r.created_at,
+        id: r.id,
+        type: r.type,
+        amount: Number(r.amount),
+        date: r.date,
+        note: r.note ?? '',
+        source: (r.source ?? 'manual') as TxSource,
+        externalId: r.external_id ?? undefined,
+        accountId: r.account_id ?? undefined,
+        createdAt: r.created_at,
       })),
       investments: (inv.data ?? []).map<InvestmentAsset>((a) => ({
         id: a.id,
@@ -112,6 +126,10 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         unitPrice: Number(a.unit_price ?? 0),
         expectedYieldPct: Number(a.expected_yield_pct),
         notes: a.notes ?? '',
+        source: (a.source ?? 'manual') as TxSource,
+        externalId: a.external_id ?? undefined,
+        accountId: a.account_id ?? undefined,
+        syncedAt: a.synced_at ?? undefined,
         createdAt: a.created_at,
         updatedAt: a.updated_at ?? a.created_at,
       })),
@@ -122,6 +140,8 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         amount: Number(m.amount),
         date: m.date,
         note: m.note ?? '',
+        source: (m.source ?? 'manual') as TxSource,
+        externalId: m.external_id ?? undefined,
         createdAt: m.created_at,
       })),
       openFinance: {
@@ -153,6 +173,11 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         reserve_monthly_contribution: p.reserveMonthlyContribution ?? 0,
         reserve_modality: p.reserveModality ?? 'cdb',
         reserve_yield_pct: p.reserveYieldPct ?? 0.88,
+        reserve_source: p.reserveSource ?? 'manual',
+        reserve_account_id: p.reserveAccountId ?? null,
+        reserve_synced_at: p.reserveSyncedAt ?? null,
+        balance_source: p.balanceSource ?? 'manual',
+        balance_synced_at: p.balanceSyncedAt ?? null,
         estimates: p.estimates,
       })).error)
       await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
@@ -203,6 +228,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
     async upsertReserveEntry(e) {
       fail((await db.from('reserve_entries').upsert({
         id: e.id, user_id: userId, type: e.type, amount: e.amount, date: e.date, note: e.note,
+        source: e.source ?? 'manual', external_id: e.externalId ?? null, account_id: e.accountId ?? null,
       })).error)
     },
 
@@ -216,6 +242,8 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         institution: a.institution, invested_amount: a.investedAmount, current_value: a.currentValue,
         quantity: a.quantity ?? 0, unit_price: a.unitPrice ?? 0,
         expected_yield_pct: a.expectedYieldPct, notes: a.notes,
+        source: a.source ?? 'manual', external_id: a.externalId ?? null,
+        account_id: a.accountId ?? null, synced_at: a.syncedAt ?? null,
       })).error)
     },
 
@@ -227,6 +255,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       fail((await db.from('investment_movements').upsert({
         id: m.id, user_id: userId, investment_id: m.investmentId,
         type: m.type, amount: m.amount, date: m.date, note: m.note,
+        source: m.source ?? 'manual', external_id: m.externalId ?? null,
       })).error)
     },
 
@@ -255,6 +284,8 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       fail((await db.from('profiles').upsert({
         id: userId, name: '', monthly_income: 0, current_balance: 0, reserve_goal: 0,
         reserve_current: 0, reserve_monthly_contribution: 0, reserve_modality: 'cdb', reserve_yield_pct: 0.88,
+        reserve_source: 'manual', reserve_account_id: null, reserve_synced_at: null,
+        balance_source: 'manual', balance_synced_at: null,
         estimates: {}, of_last_sync: null,
       })).error)
       return load()

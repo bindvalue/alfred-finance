@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertOctagon, AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2,
-  Info, MoreHorizontal, Pencil, PiggyBank, Plus, SlidersHorizontal, Trash2,
+  Info, Landmark, MoreHorizontal, Pencil, PiggyBank, Plus, SlidersHorizontal, Trash2,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
@@ -38,7 +38,7 @@ const INSIGHT_STYLE: Record<ReserveInsight['level'], { icon: typeof Info; color:
 export function Reserves() {
   const {
     profile, setProfile, transactions, categories,
-    reserveEntries, addReserveEntry, updateReserveEntry, removeReserveEntry,
+    reserveEntries, addReserveEntry, updateReserveEntry, removeReserveEntry, reconcileReserve,
   } = useFinance()
 
   // Filtros e parâmetros da projeção (inicializados do plano salvo no Perfil)
@@ -65,6 +65,7 @@ export function Reserves() {
   const [draftContribution, setDraftContribution] = useState(profile.reserveMonthlyContribution ?? 0)
   const [draftModality, setDraftModality] = useState<InvestmentModality>(profile.reserveModality ?? 'cdb')
   const [draftYieldPct, setDraftYieldPct] = useState<number>(profile.reserveYieldPct ?? 0.88)
+  const [recordBalanceDiff, setRecordBalanceDiff] = useState(true)
 
   useEffect(() => {
     setModality(profile.reserveModality ?? 'cdb')
@@ -106,6 +107,8 @@ export function Reserves() {
     const withdrawn = reserveEntries.filter((e) => e.type === 'withdraw').reduce((a, e) => a + e.amount, 0)
     return { deposited, withdrawn }
   }, [reserveEntries])
+  const ledgerNet = Math.max(0, Math.round((totals.deposited - totals.withdrawn) * 100) / 100)
+  const ledgerDiff = Math.round((profile.reserveCurrent - ledgerNet) * 100) / 100
 
   const modMeta = INVESTMENT_MODALITIES.find((m) => m.id === modality) ?? INVESTMENT_MODALITIES[0]
   const draftModMeta = INVESTMENT_MODALITIES.find((m) => m.id === draftModality) ?? INVESTMENT_MODALITIES[0]
@@ -132,10 +135,12 @@ export function Reserves() {
     setDraftContribution(profile.reserveMonthlyContribution ?? 0)
     setDraftModality(profile.reserveModality ?? 'cdb')
     setDraftYieldPct(profile.reserveYieldPct ?? 0.88)
+    setRecordBalanceDiff(true)
     setGoalModal(true)
   }
 
   const saveGoalModal = () => {
+    const prevCurrent = profile.reserveCurrent
     const nextGoal = Math.max(0, draftGoal)
     const nextCurrent = Math.max(0, draftCurrent)
     const nextContribution = Math.max(0, draftContribution)
@@ -148,6 +153,19 @@ export function Reserves() {
       reserveModality: draftModality,
       reserveYieldPct: nextYield,
     })
+    const balanceDiff = Math.round((nextCurrent - prevCurrent) * 100) / 100
+    if (recordBalanceDiff && Math.abs(balanceDiff) >= 0.01) {
+      addReserveEntry(
+        {
+          type: balanceDiff > 0 ? 'deposit' : 'withdraw',
+          amount: Math.abs(balanceDiff),
+          date: todayISO(),
+          note: 'Ajuste manual de saldo',
+          source: 'manual',
+        },
+        { adjustBalance: false },
+      )
+    }
     setModality(draftModality)
     setMonthlyYieldPct(nextYield)
     setMonthlyContribution(nextContribution)
@@ -196,6 +214,23 @@ export function Reserves() {
   }
 
   // Prévia do saldo resultante dentro do modal de aporte
+  const availableForWithdraw = useMemo(
+    () =>
+      Math.max(
+        0,
+        Math.round(
+          (profile.reserveCurrent +
+            (editingEntry
+              ? editingEntry.type === 'withdraw'
+                ? editingEntry.amount
+                : -editingEntry.amount
+              : 0)) *
+            100,
+        ) / 100,
+      ),
+    [profile.reserveCurrent, editingEntry],
+  )
+
   const previewBalance = useMemo(() => {
     const amt = Number(entryAmount) || 0
     const nextSigned = entryType === 'deposit' ? amt : -amt
@@ -221,6 +256,9 @@ export function Reserves() {
             <Button variant="secondary" onClick={openGoalModal}>
               <SlidersHorizontal size={15} />Ajustar meta
             </Button>
+            <Button variant="secondary" onClick={() => openNewEntry('withdraw')}>
+              <ArrowDownLeft size={15} />Resgatar
+            </Button>
             <Button onClick={() => openNewEntry('deposit')}>
               <Plus size={16} />Novo aporte
             </Button>
@@ -237,6 +275,15 @@ export function Reserves() {
               <span className="money font-display text-4xl font-semibold tracking-tight text-gold sm:text-5xl">
                 {formatBRL(analysis.current)}
               </span>
+              <button
+                type="button"
+                onClick={openGoalModal}
+                title="Editar saldo ou meta"
+                aria-label="Editar saldo ou meta"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line/80 bg-elevated/70 text-muted transition hover:border-gold/50 hover:text-gold"
+              >
+                <Pencil size={14} />
+              </button>
               <span className="text-sm text-muted">
                 de <span className="money font-medium text-ink">{formatBRL(analysis.goal)}</span>
                 {analysis.goal > 0 && ` · ${formatPct(analysis.progressPct, 0)}`}
@@ -245,6 +292,14 @@ export function Reserves() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              tone={profile.reserveSource === 'open-finance' ? 'pos' : 'neutral'}
+              className="px-3 py-1 text-xs"
+              title="Valores editáveis manualmente agora; estrutura pronta para preenchimento automático via Open Finance"
+            >
+              <Landmark size={12} />
+              {profile.reserveSource === 'open-finance' ? 'Open Finance' : 'Manual · Open Finance pronto'}
+            </Badge>
             <Badge tone="neutral" className="px-3 py-1 text-xs">
               {modMeta.shortLabel} · {yieldStr}% a.m.
             </Badge>
@@ -313,7 +368,7 @@ export function Reserves() {
             title="Histórico de aportes"
             subtitle={
               reserveEntries.length > 0
-                ? `${reserveEntries.length} ${reserveEntries.length === 1 ? 'lançamento' : 'lançamentos'} · Aportado ${formatBRL(totals.deposited)}`
+                ? `${reserveEntries.length} ${reserveEntries.length === 1 ? 'lançamento' : 'lançamentos'} · Aportado ${formatBRL(totals.deposited)}${totals.withdrawn > 0 ? ` · Resgatado ${formatBRL(totals.withdrawn)}` : ''}`
                 : 'Acompanhe cada depósito e resgate com data'
             }
             action={
@@ -334,6 +389,25 @@ export function Reserves() {
               </div>
             }
           />
+
+          {reserveEntries.length > 0 && Math.abs(ledgerDiff) >= 0.01 && (
+            <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/30 bg-warn/10 p-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-ink">Saldo difere do extrato</div>
+                <p className="mt-0.5 text-xs text-muted">
+                  O saldo atual (<span className="money font-medium text-ink">{formatBRL(profile.reserveCurrent)}</span>) difere da soma dos lançamentos (<span className="money font-medium text-ink">{formatBRL(ledgerNet)}</span>). Escolha como recalcular:
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => reconcileReserve('sync_balance')}>
+                  Usar extrato ({formatBRL(ledgerNet)})
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => reconcileReserve('record_adjustment')}>
+                  Lançar ajuste no extrato
+                </Button>
+              </div>
+            </div>
+          )}
 
           <div className="mt-3 flex-1">
             {filteredEntries.length === 0 ? (
@@ -369,8 +443,15 @@ export function Reserves() {
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-ink">
-                          {entry.note || (isDeposit ? 'Aporte na reserva' : 'Resgate da reserva')}
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {entry.note || (isDeposit ? 'Aporte na reserva' : 'Resgate da reserva')}
+                          </span>
+                          {entry.source === 'open-finance' && (
+                            <Badge tone="pos" className="shrink-0 gap-1 px-2 py-0.5 text-[10px]">
+                              <Landmark size={10} />Open Finance
+                            </Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-muted">
                           {formatDate(entry.date)} · {isDeposit ? 'Aporte' : 'Resgate'}
@@ -380,6 +461,16 @@ export function Reserves() {
                       <div className={cn('money shrink-0 text-right text-sm font-semibold', isDeposit ? 'text-pos' : 'text-ink')}>
                         {isDeposit ? '+' : '−'} {formatBRL(entry.amount)}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditEntry(entry)}
+                        title="Editar valor ou data"
+                        aria-label="Editar lançamento"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-ink"
+                      >
+                        <Pencil size={14} />
+                      </button>
 
                       <Dropdown
                         trigger={<MoreHorizontal size={16} />}
@@ -610,7 +701,7 @@ export function Reserves() {
       <Modal
         open={entryModal}
         onClose={() => setEntryModal(false)}
-        title={editingEntry ? 'Editar movimento' : 'Novo movimento na reserva'}
+        title={editingEntry ? 'Editar movimento' : entryType === 'withdraw' ? 'Resgatar da reserva' : 'Novo aporte na reserva'}
         footer={
           <>
             <Button variant="ghost" onClick={() => setEntryModal(false)}>Cancelar</Button>
@@ -637,7 +728,7 @@ export function Reserves() {
             ))}
           </div>
 
-          {entryType === 'deposit' && (
+          {entryType === 'deposit' ? (
             <div className="flex flex-wrap gap-1.5">
               {analysis.plannedContribution > 0 && (
                 <button
@@ -659,6 +750,36 @@ export function Reserves() {
                 </button>
               ))}
             </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Disponível na reserva</span>
+                <span className="money font-medium text-ink">{formatBRL(availableForWithdraw)}</span>
+              </div>
+              {availableForWithdraw > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: '25%', amount: Math.round(availableForWithdraw * 0.25 * 100) / 100 },
+                    { label: '50%', amount: Math.round(availableForWithdraw * 0.5 * 100) / 100 },
+                    { label: 'Resgatar tudo', amount: availableForWithdraw },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setEntryAmount(String(chip.amount))}
+                      className="money rounded-full border border-line bg-elevated px-3 py-1 text-xs text-ink transition hover:border-neg/50"
+                    >
+                      {chip.label} · {formatBRL(chip.amount)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {Number(entryAmount) > availableForWithdraw && (
+                <p className="text-xs text-warn">
+                  Valor acima do saldo disponível — a reserva ficará zerada (R$ 0,00).
+                </p>
+              )}
+            </div>
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -676,12 +797,16 @@ export function Reserves() {
             label="Descrição (opcional)"
             value={entryNote}
             onChange={(e) => setEntryNote(e.target.value)}
-            placeholder={`Ex.: Aporte ${modMeta.shortLabel}, 13º, rendimento…`}
+            placeholder={entryType === 'withdraw' ? 'Ex.: Imprevisto, revisão do carro…' : `Ex.: Aporte ${modMeta.shortLabel}, 13º, rendimento…`}
           />
 
           <div className="flex items-center justify-between rounded-xl border border-line bg-elevated/60 px-3.5 py-2.5 text-xs">
             <span className="text-muted">Novo saldo da reserva</span>
-            <span className="money text-sm font-semibold text-gold">{formatBRL(previewBalance)}</span>
+            <span className="money flex items-center gap-2 text-xs text-muted">
+              <span>{formatBRL(profile.reserveCurrent)}</span>
+              <span>→</span>
+              <span className="text-sm font-semibold text-gold">{formatBRL(previewBalance)}</span>
+            </span>
           </div>
         </div>
       </Modal>
@@ -796,13 +921,33 @@ export function Reserves() {
             />
           </div>
 
-          <Input
-            label="Saldo atual acumulado"
-            money
-            value={draftCurrent || ''}
-            onChange={(e) => setDraftCurrent(Math.max(0, Number(e.target.value) || 0))}
-            hint="Use para conciliar seu saldo inicial antes dos próximos aportes."
-          />
+          <div>
+            <Input
+              label="Saldo atual acumulado"
+              money
+              value={draftCurrent || ''}
+              onChange={(e) => setDraftCurrent(Math.max(0, Number(e.target.value) || 0))}
+              hint="Edite diretamente para corrigir ou conciliar o saldo atual do pé de meia."
+            />
+            {Math.abs(draftCurrent - profile.reserveCurrent) >= 0.01 && (
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-muted">
+                <input
+                  type="checkbox"
+                  checked={recordBalanceDiff}
+                  onChange={(e) => setRecordBalanceDiff(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-line accent-gold"
+                />
+                <span>
+                  Registrar diferença (
+                  <span className="money font-medium text-ink">
+                    {draftCurrent - profile.reserveCurrent > 0 ? '+' : '−'}{' '}
+                    {formatBRL(Math.abs(draftCurrent - profile.reserveCurrent))}
+                  </span>
+                  ) no histórico de aportes
+                </span>
+              </label>
+            )}
+          </div>
 
           {/* Prévia ao vivo do plano */}
           <div className="rounded-2xl border border-gold/25 bg-gold/5 p-3.5">

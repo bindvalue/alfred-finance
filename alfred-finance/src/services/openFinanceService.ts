@@ -1,5 +1,6 @@
 import type {
-  BankAccount, CategoryId, Consent, ExternalTransaction, OpenFinanceState, Transaction,
+  BankAccount, CategoryId, Consent, ExternalInvestmentPosition, ExternalReserveMovement,
+  ExternalReserveSnapshot, ExternalTransaction, OpenFinanceState, ReserveEntry, Transaction,
 } from '@/types'
 import { addMonths, currentMonth, todayISO, uid } from '@/utils/format'
 
@@ -19,6 +20,9 @@ export interface OpenFinanceProvider {
   requestConsent(institutionId: string, scopes: string[]): Promise<{ consent: Consent; accounts: BankAccount[] }>
   revokeConsent(consentId: string): Promise<void>
   fetchTransactions(accountIds: string[], sinceISO: string): Promise<ExternalTransaction[]>
+  fetchReserveSnapshot?(accountIds: string[]): Promise<ExternalReserveSnapshot | null>
+  fetchReserveMovements?(accountIds: string[], sinceISO: string): Promise<ExternalReserveMovement[]>
+  fetchInvestments?(accountIds: string[]): Promise<ExternalInvestmentPosition[]>
 }
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -134,6 +138,21 @@ export function toTransaction(e: ExternalTransaction): Transaction {
   }
 }
 
+/** Converte movimentação bancária de caixinha/reserva em lançamento do Pé de meia. */
+export function toReserveEntry(m: ExternalReserveMovement): ReserveEntry {
+  return {
+    id: uid(),
+    type: m.type,
+    amount: Math.abs(m.amount),
+    date: m.date,
+    note: m.description,
+    source: 'open-finance',
+    externalId: m.id,
+    accountId: m.accountId,
+    createdAt: new Date().toISOString(),
+  }
+}
+
 export const emptyOpenFinance: OpenFinanceState = { mode: 'mock', consents: [], accounts: [], imported: [] }
-export const OF_SCOPES = ['Contas e saldos', 'Movimentações (90 dias)', 'Cartão de crédito']
+export const OF_SCOPES = ['Contas e saldos', 'Movimentações (90 dias)', 'Cartão de crédito', 'Investimentos e reservas']
 export const listInstitutions = () => getProvider().listInstitutions()

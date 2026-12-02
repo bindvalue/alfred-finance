@@ -61,8 +61,13 @@ export interface Profile {
   reserveMonthlyContribution?: number
   reserveModality?: InvestmentModality
   reserveYieldPct?: number
+  reserveSource?: TxSource
+  reserveAccountId?: string
+  reserveSyncedAt?: string
   /** Saldo atual em conta (ponto de partida das projeções) */
   currentBalance: number
+  balanceSource?: TxSource
+  balanceSyncedAt?: string
 }
 
 export type StatusFilter = 'all' | 'pending' | 'overdue' | 'future' | 'paid'
@@ -218,6 +223,39 @@ export interface OpenFinanceState {
   lastSync?: string
 }
 
+export interface ExternalReserveSnapshot {
+  accountId: string
+  institution: string
+  balance: number
+  modality?: InvestmentModality
+  yieldPct?: number
+  syncedAt: string
+}
+
+export interface ExternalReserveMovement {
+  id: string
+  accountId: string
+  type: ReserveEntryType
+  amount: number
+  date: string
+  description: string
+}
+
+export interface ExternalInvestmentPosition {
+  id: string
+  accountId?: string
+  name: string
+  ticker: string
+  assetClass: AssetClass
+  institution: string
+  investedAmount: number
+  currentValue: number
+  quantity?: number
+  unitPrice?: number
+  expectedYieldPct?: number
+  syncedAt: string
+}
+
 /* ---------- Extrato da Reserva (Pé de Meia) ---------- */
 export type ReserveEntryType = 'deposit' | 'withdraw'
 
@@ -227,6 +265,9 @@ export interface ReserveEntry {
   amount: number
   date: string // YYYY-MM-DD
   note: string
+  source?: TxSource
+  externalId?: string
+  accountId?: string
   createdAt: string
 }
 
@@ -252,6 +293,10 @@ export interface InvestmentAsset {
   unitPrice?: number
   expectedYieldPct: number
   notes: string
+  source?: TxSource
+  externalId?: string
+  accountId?: string
+  syncedAt?: string
   createdAt: string
   updatedAt: string
 }
@@ -265,5 +310,7 @@ export interface InvestmentMovement {
   amount: number
   date: string // YYYY-MM-DD
   note: string
+  source?: TxSource
+  externalId?: string
   createdAt: string
 }

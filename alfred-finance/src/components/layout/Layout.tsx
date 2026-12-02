@@ -26,10 +26,10 @@ export type ModuleId = 'overview' | 'transactions' | 'reserves' | 'investments' 
 
 export const NAV: { id: ModuleId; label: string; short: string; icon: LucideIcon }[] = [
   { id: 'overview', label: 'Visão geral', short: 'Início', icon: LayoutDashboard },
+  { id: 'profile', label: 'Perfil financeiro', short: 'Perfil', icon: UserRound },
   { id: 'transactions', label: 'Lançamentos', short: 'Gastos', icon: ListOrdered },
   { id: 'reserves', label: 'Reservas', short: 'Reserva', icon: PiggyBank },
   { id: 'investments', label: 'Investimentos', short: 'Carteira', icon: TrendingUp },
-  { id: 'profile', label: 'Perfil financeiro', short: 'Perfil', icon: UserRound },
   { id: 'advisor', label: 'Agente Alfred', short: 'Alfred', icon: Sparkles },
   { id: 'wish', label: 'Novo brinquedo', short: 'Simular', icon: Gem },
   { id: 'open-finance', label: 'Open Finance', short: 'Bancos', icon: Landmark },
