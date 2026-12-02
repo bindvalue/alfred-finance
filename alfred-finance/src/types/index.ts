@@ -29,6 +29,7 @@ export interface Transaction {
   recurrence: Recurrence
   installment?: { current: number; total: number }
   installmentGroupId?: string
+  fixedExpenseId?: string
   paymentMethod: PaymentMethod
   status: TxStatus
   paidAt?: string // YYYY-MM-DD (data efetiva de pagamento/recebimento)
@@ -41,6 +42,7 @@ export interface FixedExpense {
   name: string
   amount: number
   category: CategoryId
+  dueDay?: number // dia de vencimento (1–31, padrão 10)
 }
 
 export interface Profile {

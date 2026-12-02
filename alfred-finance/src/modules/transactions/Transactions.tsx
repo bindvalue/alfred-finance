@@ -101,7 +101,9 @@ export function Transactions() {
                         <span className="truncate text-sm font-medium">{t.description}</span>
                         {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={11} />Open Finance</Badge>}
                         {t.installment && <Badge>{t.installment.current}/{t.installment.total}</Badge>}
-                        {t.recurrence === 'monthly' && <Badge>Fixa</Badge>}
+                        {t.recurrence === 'monthly' && (
+                          <Badge title={t.fixedExpenseId ? 'Sincronizada com Despesas Fixas do Perfil' : undefined}>Fixa</Badge>
+                        )}
                       </div>
                       <div className="mt-0.5 text-xs text-muted">
                         {cat.label} · {formatDate(t.date)} · {PAYMENT_METHODS.find((p) => p.value === t.paymentMethod)?.label}

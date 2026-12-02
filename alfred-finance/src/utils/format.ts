@@ -58,6 +58,14 @@ export const addMonthsToDate = (iso: string, n: number) => {
   return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
+/** Retorna YYYY-MM-DD dentro do mês `month` (YYYY-MM), ajustando `day` (1–31) ao último dia do mês. */
+export const dateInMonth = (month: string, day = 10) => {
+  const [y, m] = month.split('-').map(Number)
+  const lastDay = new Date(y, m, 0).getDate()
+  const clamped = Math.max(1, Math.min(Math.round(day) || 10, lastDay))
+  return `${month}-${String(clamped).padStart(2, '0')}`
+}
+
 export const monthStartEnd = (month: string) => {
   const [y, m] = month.split('-').map(Number)
   const lastDay = new Date(y, m, 0).getDate()

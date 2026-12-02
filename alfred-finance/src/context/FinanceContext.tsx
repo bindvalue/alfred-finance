@@ -5,7 +5,7 @@ import type {
 } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
-import { filterTransactions } from '@/services/financeEngine'
+import { filterTransactions, reconcileFixedExpenseTransactions } from '@/services/financeEngine'
 import type { FinanceData, FinanceRepository } from '@/services/repositories/types'
 import { Splash } from '@/context/AuthContext'
 import { currentMonth, todayISO, uid } from '@/utils/format'
@@ -76,22 +76,39 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
   const [theme, setTheme] = useLocalStorage<Theme>('alfred:theme', 'dark')
   const [filters, setFiltersState] = useState<Filters>(DEFAULT_FILTERS)
 
+  /** Atualização otimista: a UI muda na hora, a gravação ocorre em segundo plano. */
+  const persist = useCallback((job: Promise<unknown>) => {
+    job.catch((e: Error) => setSyncError(e.message))
+  }, [])
+
+  const applyInitialBackfill = useCallback((loaded: FinanceData): FinanceData => {
+    if (!loaded.profile.fixedExpenses.length) return loaded
+    const diff = reconcileFixedExpenseTransactions(
+      loaded.transactions,
+      loaded.profile.fixedExpenses,
+      loaded.profile.fixedExpenses,
+      { horizonMonths: 12, onlyMissingGroups: true },
+    )
+    if (diff.toUpsert.length > 0) {
+      persist(repo.upsertTransactions(diff.toUpsert))
+      return { ...loaded, transactions: diff.nextTransactions }
+    }
+    return loaded
+  }, [persist, repo])
+
   useEffect(() => {
     let alive = true
-    repo.load().then((d) => alive && setData(d)).catch((e: Error) => alive && setLoadError(e.message))
+    repo.load()
+      .then((d) => alive && setData(applyInitialBackfill(d)))
+      .catch((e: Error) => alive && setLoadError(e.message))
     return () => { alive = false }
-  }, [repo])
+  }, [repo, applyInitialBackfill])
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
   }, [theme])
 
   const setFilters = useCallback((f: Partial<Filters>) => setFiltersState((p) => ({ ...p, ...f })), [])
-
-  /** Atualização otimista: a UI muda na hora, a gravação ocorre em segundo plano. */
-  const persist = useCallback((job: Promise<unknown>) => {
-    job.catch((e: Error) => setSyncError(e.message))
-  }, [])
 
   const value = useMemo<FinanceContextValue | null>(() => {
     if (!data) return null
@@ -112,7 +129,20 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
 
     return {
       profile: data.profile,
-      setProfile: (p) => { patch({ profile: p }); persist(repo.saveProfile(p)) },
+      setProfile: (p) => {
+        const diff = reconcileFixedExpenseTransactions(
+          data.transactions,
+          data.profile.fixedExpenses,
+          p.fixedExpenses,
+          { horizonMonths: 12 },
+        )
+        patch({ profile: p, transactions: diff.nextTransactions })
+        persist((async () => {
+          await repo.saveProfile(p)
+          if (diff.toUpsert.length) await repo.upsertTransactions(diff.toUpsert)
+          if (diff.toDeleteIds.length) await repo.deleteTransactions(diff.toDeleteIds)
+        })())
+      },
       transactions: data.transactions,
       filtered: filterTransactions(data.transactions, filters),
       addTransaction: (t) => {
@@ -339,10 +369,10 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       openFinance: data.openFinance,
       setOpenFinance: (s) => { patch({ openFinance: s }); persist(repo.saveOpenFinance(s)) },
-      resetDemo: () => { repo.reset().then(setData).catch((e: Error) => setSyncError(e.message)) },
+      resetDemo: () => { repo.reset().then((d) => setData(applyInitialBackfill(d))).catch((e: Error) => setSyncError(e.message)) },
       storage: repo.kind, syncError, clearSyncError: () => setSyncError(null),
     }
-  }, [data, filters, theme, syncError, repo, persist, setFilters, setTheme])
+  }, [data, filters, theme, syncError, repo, persist, applyInitialBackfill, setFilters, setTheme])
 
   if (loadError) return <Splash text={`Não foi possível carregar seus dados: ${loadError}`} />
   if (!value) return <Splash />

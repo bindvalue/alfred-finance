@@ -10,7 +10,7 @@ import { Select } from '@/components/ui/Select'
 import { categoryMeta, expenseCategories, incomeCategories, RECURRENCES } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import type { CategoryId, CategoryMeta, Recurrence, Transaction, TxType } from '@/types'
-import { addMonthsToDate, currentMonth, formatBRL, formatDateShort, todayISO, uid } from '@/utils/format'
+import { addMonthsToDate, currentMonth, dateInMonth, formatBRL, formatDateShort, todayISO, uid } from '@/utils/format'
 import { TxStatusControl } from './TxStatusControl'
 import { cn } from '@/utils/cn'
 
@@ -47,7 +47,11 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
     if (filters.dateMode !== 'month') return []
     const inMonth = transactions.filter((t) => t.date.startsWith(filters.month))
     return profile.fixedExpenses.filter(
-      (f) => !inMonth.some((t) => t.description.trim().toLowerCase() === f.name.trim().toLowerCase()),
+      (f) =>
+        f.amount > 0 &&
+        !inMonth.some(
+          (t) => t.fixedExpenseId === f.id || t.description.trim().toLowerCase() === f.name.trim().toLowerCase(),
+        ),
     )
   }, [filters.dateMode, filters.month, transactions, profile.fixedExpenses])
 
@@ -58,8 +62,9 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
       description: f.name,
       amount: f.amount,
       category: f.category,
-      date: `${filters.month}-10`,
+      date: dateInMonth(filters.month, f.dueDay ?? 10),
       recurrence: 'monthly',
+      fixedExpenseId: f.id,
       paymentMethod: 'boleto',
       status: 'pending',
     })))
@@ -359,7 +364,7 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
                         {t.installment ? (
                           <Badge tone="gold">{t.installment.current}/{t.installment.total}</Badge>
                         ) : t.recurrence === 'monthly' ? (
-                          <Badge>Fixa</Badge>
+                          <Badge title={t.fixedExpenseId ? 'Sincronizada com Despesas Fixas do Perfil' : undefined}>Fixa</Badge>
                         ) : (
                           <span className="text-xs text-muted">Única</span>
                         )}

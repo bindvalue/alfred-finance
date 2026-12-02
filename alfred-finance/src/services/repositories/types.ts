@@ -20,6 +20,7 @@ export interface FinanceRepository {
   saveProfile(profile: Profile): Promise<void>
   upsertTransactions(txs: Transaction[]): Promise<void>
   deleteTransaction(id: string): Promise<void>
+  deleteTransactions(ids: string[]): Promise<void>
   deleteTransactionGroup(groupId: string): Promise<void>
   upsertCategory(cat: CategoryMeta): Promise<void>
   deleteCategory(id: string): Promise<void>

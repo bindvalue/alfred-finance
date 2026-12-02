@@ -10,9 +10,11 @@ const tones: Record<Tone, string> = {
   gold: 'bg-gold/15 text-gold',
 }
 
-export function Badge({ tone = 'neutral', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+export function Badge({ tone = 'neutral', children, className, title }: {
+  tone?: Tone; children: ReactNode; className?: string; title?: string
+}) {
   return (
-    <span className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', tones[tone], className)}>
+    <span title={title} className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', tones[tone], className)}>
       {children}
     </span>
   )

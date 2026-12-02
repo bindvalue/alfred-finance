@@ -17,6 +17,7 @@ const txFromRow = (r: Row): Transaction => ({
   category: r.category as CategoryId, date: r.date, recurrence: r.recurrence,
   installment: r.installment_total ? { current: r.installment_current, total: r.installment_total } : undefined,
   installmentGroupId: r.installment_group_id ?? undefined,
+  fixedExpenseId: r.fixed_expense_id ?? undefined,
   paymentMethod: r.payment_method, status: r.status, paidAt: r.paid_at ?? undefined,
   source: r.source, externalId: r.external_id ?? undefined,
 })
@@ -27,6 +28,7 @@ const txToRow = (t: Transaction, userId: string): Row => ({
   installment_current: t.recurrence === 'installment' ? t.installment?.current ?? null : null,
   installment_total: t.recurrence === 'installment' ? t.installment?.total ?? null : null,
   installment_group_id: t.installmentGroupId ?? null,
+  fixed_expense_id: t.fixedExpenseId ?? null,
   payment_method: t.paymentMethod, status: t.status,
   paid_at: t.status === 'paid' ? (t.paidAt ?? t.date) : null,
   source: t.source, external_id: t.externalId ?? null,
@@ -63,7 +65,9 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
           name: p.data.name, monthlyIncome: Number(p.data.monthly_income), currentBalance: Number(p.data.current_balance),
           reserveGoal: Number(p.data.reserve_goal), reserveCurrent: Number(p.data.reserve_current),
           estimates: p.data.estimates ?? {},
-          fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({ id: f.id, name: f.name, amount: Number(f.amount), category: f.category })),
+          fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({
+            id: f.id, name: f.name, amount: Number(f.amount), category: f.category, dueDay: f.due_day ?? 10,
+          })),
         }
       : emptyProfile
 
@@ -109,7 +113,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         reserve_goal: p.reserveGoal, reserve_current: p.reserveCurrent, estimates: p.estimates,
       })).error)
       await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
-        id: f.id, user_id: userId, name: f.name, amount: f.amount, category: f.category,
+        id: f.id, user_id: userId, name: f.name, amount: f.amount, category: f.category, due_day: f.dueDay ?? 10,
       })), 'id')
     },
 
@@ -120,6 +124,11 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
 
     async deleteTransaction(id) {
       fail((await db.from('transactions').delete().eq('id', id).eq('user_id', userId)).error)
+    },
+
+    async deleteTransactions(ids) {
+      if (!ids.length) return
+      fail((await db.from('transactions').delete().eq('user_id', userId).in('id', ids)).error)
     },
 
     async deleteTransactionGroup(groupId) {

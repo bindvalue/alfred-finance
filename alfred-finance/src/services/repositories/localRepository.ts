@@ -55,6 +55,11 @@ export const localRepository: FinanceRepository = {
   async deleteTransaction(id) {
     write(K.tx, read<Transaction[]>(K.tx, buildSeedTransactions).filter((t) => t.id !== id))
   },
+  async deleteTransactions(ids) {
+    if (!ids.length) return
+    const set = new Set(ids)
+    write(K.tx, read<Transaction[]>(K.tx, buildSeedTransactions).filter((t) => !set.has(t.id)))
+  },
   async deleteTransactionGroup(groupId) {
     write(K.tx, read<Transaction[]>(K.tx, buildSeedTransactions).filter((t) => t.installmentGroupId !== groupId))
   },

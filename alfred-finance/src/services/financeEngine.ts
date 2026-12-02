@@ -1,8 +1,8 @@
 import type {
-  Advice, CategoryId, Filters, Profile, ProjectionPoint, Transaction, Verdict,
+  Advice, CategoryId, Filters, FixedExpense, Profile, ProjectionPoint, Transaction, Verdict,
   WishAlternative, WishInput, WishPaymentMode, WishResult,
 } from '@/types'
-import { addMonths, currentMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO } from '@/utils/format'
+import { addMonths, currentMonth, dateInMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO, uid } from '@/utils/format'
 
 /* =====================================================================
  * financeEngine — funções puras (sem React, sem I/O). Podem ser movidas
@@ -743,6 +743,140 @@ export function analyzeFixedOutflows(txs: Transaction[], profile: Profile): Fixe
   const effectiveIncome = profile.monthlyIncome > 0 ? profile.monthlyIncome : curIncome
 
   return { fixedItems, fixedMonthlyTotal, activeInstallments, variableAvg, totalMonthlyOutflow, effectiveIncome }
+}
+
+export interface FixedSyncDiff {
+  nextTransactions: Transaction[]
+  toUpsert: Transaction[]
+  toDeleteIds: string[]
+}
+
+/**
+ * Reconcilia as despesas fixas do Perfil com os lançamentos mensais (janela de 12 meses),
+ * criando meses futuros sem duplicar, atualizando pendentes editadas e removendo pendentes
+ * de despesas fixas excluídas (preservando histórico já pago).
+ */
+export function reconcileFixedExpenseTransactions(
+  txs: Transaction[],
+  prevFixed: FixedExpense[],
+  nextFixed: FixedExpense[],
+  opts?: { horizonMonths?: number; onlyMissingGroups?: boolean; startMonth?: string },
+): FixedSyncDiff {
+  const cm = opts?.startMonth ?? currentMonth()
+  const horizon = Math.max(1, opts?.horizonMonths ?? 12)
+  const months = Array.from({ length: horizon }, (_, i) => addMonths(cm, i))
+
+  const nextIds = new Set(nextFixed.map((f) => f.id))
+  const prevById = new Map(prevFixed.map((p) => [p.id, p]))
+  const removed = prevFixed.filter((p) => !nextIds.has(p.id))
+  const removedIds = new Set(removed.map((r) => r.id))
+  const removedNames = new Set(removed.map((r) => r.name.trim().toLowerCase()).filter(Boolean))
+
+  const working: Transaction[] = [...txs]
+  const toDeleteSet = new Set<string>()
+  const toUpsertMap = new Map<string, Transaction>()
+
+  // 1. Remover pendentes de despesas fixas excluídas do Perfil; preservar as já pagas
+  for (let i = 0; i < working.length; i++) {
+    const t = working[i]
+    const matchedRemoved =
+      (t.fixedExpenseId && removedIds.has(t.fixedExpenseId)) ||
+      (!t.fixedExpenseId &&
+        t.type === 'expense' &&
+        t.recurrence === 'monthly' &&
+        monthOf(t.date) >= cm &&
+        removedNames.has(t.description.trim().toLowerCase()))
+
+    if (!matchedRemoved) continue
+    if (t.status === 'pending') {
+      toDeleteSet.add(t.id)
+    } else if (t.fixedExpenseId) {
+      working[i] = { ...t, fixedExpenseId: undefined }
+    }
+  }
+
+  // 2. Criar ou atualizar lançamentos pendentes na janela de meses para cada despesa fixa ativa
+  for (const f of nextFixed) {
+    const cleanName = f.name.trim()
+    if (!cleanName || !(f.amount > 0)) continue
+
+    if (opts?.onlyMissingGroups) {
+      const hasLinked = working.some(
+        (t) => !toDeleteSet.has(t.id) && t.fixedExpenseId === f.id && monthOf(t.date) >= cm,
+      )
+      if (hasLinked) continue
+    }
+
+    const prevItem = prevById.get(f.id)
+    const prevName = prevItem?.name.trim().toLowerCase()
+    const curName = cleanName.toLowerCase()
+    const dueDay = f.dueDay ?? 10
+    const dueChanged = !prevItem || (prevItem.dueDay ?? 10) !== dueDay
+
+    for (const m of months) {
+      const idx = working.findIndex((t) => {
+        if (toDeleteSet.has(t.id)) return false
+        if (monthOf(t.date) !== m) return false
+        if (t.fixedExpenseId === f.id) return true
+        if (!t.fixedExpenseId && t.type === 'expense' && t.recurrence === 'monthly') {
+          const desc = t.description.trim().toLowerCase()
+          return desc === curName || (prevName ? desc === prevName : false)
+        }
+        return false
+      })
+
+      if (idx >= 0) {
+        const existing = working[idx]
+        if (existing.status === 'pending') {
+          const nextDate = dueChanged ? dateInMonth(m, dueDay) : existing.date
+          if (
+            existing.description !== cleanName ||
+            existing.amount !== f.amount ||
+            existing.category !== f.category ||
+            existing.date !== nextDate ||
+            existing.fixedExpenseId !== f.id
+          ) {
+            const updated: Transaction = {
+              ...existing,
+              description: cleanName,
+              amount: f.amount,
+              category: f.category,
+              date: nextDate,
+              fixedExpenseId: f.id,
+            }
+            working[idx] = updated
+            toUpsertMap.set(updated.id, updated)
+          }
+        } else if (!existing.fixedExpenseId) {
+          const linked: Transaction = { ...existing, fixedExpenseId: f.id }
+          working[idx] = linked
+          toUpsertMap.set(linked.id, linked)
+        }
+      } else {
+        const created: Transaction = {
+          id: uid(),
+          type: 'expense',
+          description: cleanName,
+          amount: f.amount,
+          category: f.category,
+          date: dateInMonth(m, dueDay),
+          recurrence: 'monthly',
+          paymentMethod: 'boleto',
+          status: 'pending',
+          source: 'manual',
+          fixedExpenseId: f.id,
+        }
+        working.push(created)
+        toUpsertMap.set(created.id, created)
+      }
+    }
+  }
+
+  return {
+    nextTransactions: working.filter((t) => !toDeleteSet.has(t.id)),
+    toUpsert: [...toUpsertMap.values()],
+    toDeleteIds: [...toDeleteSet],
+  }
 }
 
 export type ReserveBasis = 'fixed' | 'fixed_installments' | 'full'
