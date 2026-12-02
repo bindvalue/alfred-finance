@@ -38,7 +38,13 @@ export function Overview() {
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Receitas" value={formatBRL(summary.income)} tone="pos" icon={<ArrowUpRight size={16} className="text-pos" />}
-          sub={`Renda esperada ${formatBRL(profile.monthlyIncome)}`} />
+          sub={
+            summary.profileIncome > 0 && summary.txIncome > 0
+              ? `Perfil + ${formatBRL(summary.txIncome)} avulsas`
+              : summary.profileIncome > 0
+                ? 'Renda mensal do Perfil'
+                : `Renda esperada ${formatBRL(profile.monthlyIncome)}`
+          } />
         <Stat label="Despesas" value={formatBRL(summary.expense)} tone="neg" icon={<ArrowDownRight size={16} className="text-neg" />}
           sub={dExp === null ? 'Sem mês anterior' : `${dExp >= 0 ? '+' : ''}${formatPct(dExp, 1)} vs mês anterior`} />
         <Stat label="Resultado do mês" value={formatBRL(summary.net)} tone={summary.net >= 0 ? 'pos' : 'neg'} icon={<Wallet size={16} />}

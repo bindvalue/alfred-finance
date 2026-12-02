@@ -8,13 +8,13 @@ export function useFinanceSummary() {
   const { transactions, profile, filters } = useFinance()
   return useMemo(() => {
     const month = filters.month
-    const summary = summarizeMonth(transactions, month)
-    const prev = summarizeMonth(transactions, addMonths(month, -1))
+    const summary = summarizeMonth(transactions, month, profile)
+    const prev = summarizeMonth(transactions, addMonths(month, -1), profile)
     const metrics = profileMetrics(profile)
     return {
       month, summary, prev, metrics,
       health: healthScore(metrics),
-      series: monthlySeries(transactions, month, 6),
+      series: monthlySeries(transactions, month, 6, profile),
       balance: balanceEvolution(transactions, profile, month, 6),
       projection: projectMonths(transactions, profile, 6),
       advice: buildAdvice(transactions, profile),

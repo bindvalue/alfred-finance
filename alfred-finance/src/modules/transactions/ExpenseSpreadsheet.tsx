@@ -9,6 +9,7 @@ import { fieldClass } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
 import { categoryMeta, expenseCategories, incomeCategories, RECURRENCES } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
+import { effectivePeriodBalance } from '@/services/financeEngine'
 import type { CategoryId, CategoryMeta, Recurrence, Transaction, TxType } from '@/types'
 import { addMonthsToDate, currentMonth, dateInMonth, formatBRL, formatDateShort, todayISO, uid } from '@/utils/format'
 import { TxStatusControl } from './TxStatusControl'
@@ -124,9 +125,22 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
     if (v && v !== tx.description) updateTransaction({ ...tx, description: v })
   }
 
+  const period = useMemo(
+    () => effectivePeriodBalance(transactions, filters, profile),
+    [transactions, filters, profile],
+  )
+  const hasSecondaryFilters =
+    filters.category !== 'all' ||
+    filters.type !== 'all' ||
+    filters.recurrence !== 'all' ||
+    filters.status !== 'all' ||
+    filters.search.trim().length > 0
+
   const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
   const expenses = filtered.filter((t) => t.type === 'expense')
   const expense = expenses.reduce((a, t) => a + t.amount, 0)
+  const displayIncome = hasSecondaryFilters ? income : period.totalIncome
+  const displayNet = displayIncome - expense
   const paidIncome = filtered.filter((t) => t.type === 'income' && t.status === 'paid').reduce((a, t) => a + t.amount, 0)
   const paidExpense = expenses.filter((t) => t.status === 'paid').reduce((a, t) => a + t.amount, 0)
   const pendingIncome = filtered.filter((t) => t.type === 'income' && t.status === 'pending').reduce((a, t) => a + t.amount, 0)
@@ -442,10 +456,22 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
             <span>A pagar <b className="money ml-1 text-warn">{formatBRL(pendingExpense)}</b></span>
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
+            <span className="text-muted">
+              Entradas <b className="money ml-1 text-pos">{formatBRL(displayIncome)}</b>
+              {!hasSecondaryFilters && period.profileIncome > 0 && (
+                <span className="ml-1 text-[11px] text-muted">(inclui Perfil)</span>
+              )}
+            </span>
             <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
-            <span className="text-muted">Previsto <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>
-            <span className="text-muted">Saldo em conta <b className={cn('money ml-1', profile.currentBalance >= 0 ? 'text-gold' : 'text-neg')}>{formatBRL(profile.currentBalance)}</b></span>
+            <span className="text-muted">
+              Balanço <b className={cn('money ml-1', displayNet >= 0 ? 'text-pos' : 'text-neg')}>{formatBRL(displayNet)}</b>
+            </span>
+            <span className="text-muted">
+              Saldo em conta <b className={cn('money ml-1', profile.currentBalance >= 0 ? 'text-gold' : 'text-neg')}>{formatBRL(profile.currentBalance)}</b>
+              {(period.pendingExpense > 0 || period.pendingIncome > 0) && (
+                <span className="ml-1 text-xs text-muted">(após pend.: {formatBRL(period.balanceAfterPending)})</span>
+              )}
+            </span>
           </div>
         </div>
       </Card>

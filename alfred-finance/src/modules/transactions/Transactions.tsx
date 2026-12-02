@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react'
-import { Check, CheckCheck, Landmark, List, MoreHorizontal, Pencil, Plus, RotateCcw, Table2, Tags, Trash2 } from 'lucide-react'
+import {
+  ArrowDownRight, ArrowUpRight, Check, CheckCheck, Landmark, List, MoreHorizontal,
+  Pencil, Plus, RotateCcw, Scale, Table2, Tags, Trash2, Wallet,
+} from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
+import { Card, Stat } from '@/components/ui/Card'
 import { Dropdown } from '@/components/ui/Dropdown'
 import { FilterBar } from '@/components/ui/FilterBar'
 import { categoryMeta, PAYMENT_METHODS } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
-import { formatBRL, formatDate, formatDateShort, todayISO } from '@/utils/format'
+import { effectivePeriodBalance } from '@/services/financeEngine'
+import { formatBRL, formatDate, formatDateShort, formatPct, todayISO } from '@/utils/format'
 import type { CategoryMeta, Transaction, TxType } from '@/types'
 import { CategoryManagerModal } from './CategoryManagerModal'
 import { ExpenseSpreadsheet } from './ExpenseSpreadsheet'
@@ -18,7 +22,7 @@ import { cn } from '@/utils/cn'
 
 export function Transactions() {
   const {
-    filtered, filters, setFilters, categories, profile,
+    filtered, transactions, filters, setFilters, categories, profile,
     updateTransaction, settleTransactions, removeTransaction, removeTransactionGroup,
   } = useFinance()
   const [viewMode, setViewMode] = useState<'sheet' | 'list'>('sheet')
@@ -27,8 +31,21 @@ export function Transactions() {
   const [catModal, setCatModal] = useState<{ open: boolean; kind?: TxType; onCreated?: (c: CategoryMeta) => void }>({ open: false })
 
   const today = todayISO()
+  const period = useMemo(
+    () => effectivePeriodBalance(transactions, filters, profile),
+    [transactions, filters, profile],
+  )
+  const hasSecondaryFilters =
+    filters.category !== 'all' ||
+    filters.type !== 'all' ||
+    filters.recurrence !== 'all' ||
+    filters.status !== 'all' ||
+    filters.search.trim().length > 0
+
   const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
   const expense = filtered.filter((t) => t.type === 'expense').reduce((a, t) => a + t.amount, 0)
+  const displayIncome = hasSecondaryFilters ? income : period.totalIncome
+  const displayNet = displayIncome - expense
   const paidIncome = filtered.filter((t) => t.type === 'income' && t.status === 'paid').reduce((a, t) => a + t.amount, 0)
   const paidExpense = filtered.filter((t) => t.type === 'expense' && t.status === 'paid').reduce((a, t) => a + t.amount, 0)
   const pendingIncome = filtered.filter((t) => t.type === 'income' && t.status === 'pending').reduce((a, t) => a + t.amount, 0)
@@ -37,6 +54,20 @@ export function Transactions() {
     () => filtered.filter((t) => t.status === 'pending' && t.date <= today),
     [filtered, today],
   )
+
+  const incomeSub =
+    period.profileIncome > 0 && period.txIncome > 0
+      ? `Perfil (${formatBRL(period.profileIncome)}) + ${formatBRL(period.txIncome)} avulsas`
+      : period.profileIncome > 0
+        ? 'Renda mensal vinculada do Perfil'
+        : period.txIncome > 0
+          ? 'Entradas lançadas no período'
+          : 'Defina sua renda no Perfil'
+
+  const balanceSub =
+    period.pendingExpense > 0 || period.pendingIncome > 0
+      ? `Após pendentes: ${formatBRL(period.balanceAfterPending)}`
+      : 'Sincronizado com o Perfil'
 
   const openNew = () => { setEditing(null); setOpen(true) }
   const openCategories = (kind?: TxType, onCreated?: (c: CategoryMeta) => void) => setCatModal({ open: true, kind, onCreated })
@@ -65,6 +96,37 @@ export function Transactions() {
       />
 
       <FilterBar filters={filters} onChange={setFilters} />
+
+      <section className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat
+          label="Renda do período"
+          value={formatBRL(period.totalIncome)}
+          tone="pos"
+          icon={<ArrowUpRight size={16} className="text-pos" />}
+          sub={incomeSub}
+        />
+        <Stat
+          label="Despesas do período"
+          value={formatBRL(period.totalExpense)}
+          tone="neg"
+          icon={<ArrowDownRight size={16} className="text-neg" />}
+          sub={`Pago ${formatBRL(period.paidExpense)} · A pagar ${formatBRL(period.pendingExpense)}`}
+        />
+        <Stat
+          label="Balanço do período"
+          value={formatBRL(period.monthlyBalance)}
+          tone={period.monthlyBalance >= 0 ? 'pos' : 'neg'}
+          icon={<Scale size={16} className={period.monthlyBalance >= 0 ? 'text-pos' : 'text-neg'} />}
+          sub={period.totalIncome > 0 ? `${formatPct(period.commitmentPct)} da renda comprometida` : 'Renda − Despesas'}
+        />
+        <Stat
+          label="Saldo em conta"
+          value={formatBRL(profile.currentBalance)}
+          tone={profile.currentBalance >= 0 ? 'gold' : 'neg'}
+          icon={<Wallet size={16} className={profile.currentBalance >= 0 ? 'text-gold' : 'text-neg'} />}
+          sub={balanceSub}
+        />
+      </section>
 
       {viewMode === 'sheet' ? (
         <ExpenseSpreadsheet
@@ -153,9 +215,16 @@ export function Transactions() {
               <span>A pagar <b className="money ml-1 text-warn">{formatBRL(pendingExpense)}</b></span>
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-              <span className="text-muted">Entradas <b className="money ml-1 text-pos">{formatBRL(income)}</b></span>
+              <span className="text-muted">
+                Entradas <b className="money ml-1 text-pos">{formatBRL(displayIncome)}</b>
+                {!hasSecondaryFilters && period.profileIncome > 0 && (
+                  <span className="ml-1 text-[11px] text-muted">(inclui Perfil)</span>
+                )}
+              </span>
               <span className="text-muted">Saídas <b className="money ml-1 text-neg">{formatBRL(expense)}</b></span>
-              <span className="text-muted">Previsto <b className="money ml-1 text-ink">{formatBRL(income - expense)}</b></span>
+              <span className="text-muted">
+                Balanço <b className={cn('money ml-1', displayNet >= 0 ? 'text-pos' : 'text-neg')}>{formatBRL(displayNet)}</b>
+              </span>
               <span className="text-muted">Saldo em conta <b className={cn('money ml-1', profile.currentBalance >= 0 ? 'text-gold' : 'text-neg')}>{formatBRL(profile.currentBalance)}</b></span>
             </div>
           </div>

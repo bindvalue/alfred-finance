@@ -52,15 +52,104 @@ export function filterTransactions(txs: Transaction[], f: Filters): Transaction[
 export interface MonthSummary {
   month: string
   income: number
+  txIncome: number
+  profileIncome: number
   expense: number
   net: number
   pendingExpense: number
   byCategory: { category: CategoryId; value: number }[]
 }
 
-export function summarizeMonth(txs: Transaction[], month: string): MonthSummary {
+export function effectiveMonthIncome(txs: Transaction[], month: string, profile?: Profile) {
   const list = txs.filter((t) => monthOf(t.date) === month)
-  const income = sum(list.filter((t) => t.type === 'income').map((t) => t.amount))
+  const txIncome = sum(list.filter((t) => t.type === 'income').map((t) => t.amount))
+  const hasSalaryTx = list.some(
+    (t) => t.type === 'income' && (t.category === 'salary' || t.recurrence === 'monthly'),
+  )
+  const qualifies = Boolean(profile && profile.monthlyIncome > 0 && !hasSalaryTx && (month >= currentMonth() || list.length > 0))
+  const profileIncome = qualifies && profile ? profile.monthlyIncome : 0
+  return { total: txIncome + profileIncome, txIncome, profileIncome, hasSalaryTx }
+}
+
+export interface EffectivePeriodBalance {
+  txIncome: number
+  profileIncome: number
+  totalIncome: number
+  paidIncome: number
+  pendingIncome: number
+  totalExpense: number
+  paidExpense: number
+  pendingExpense: number
+  monthlyBalance: number
+  commitmentPct: number
+  balanceAfterPending: number
+}
+
+export function effectivePeriodBalance(
+  txs: Transaction[],
+  f: Filters,
+  profile: Profile,
+): EffectivePeriodBalance {
+  const cm = currentMonth()
+  const useRange = f.dateMode === 'range' && f.dateRange?.start && f.dateRange?.end
+  const inPeriod = txs.filter((t) =>
+    useRange ? t.date >= f.dateRange!.start && t.date <= f.dateRange!.end : monthOf(t.date) === f.month,
+  )
+
+  const months = useRange
+    ? (() => {
+        const startM = monthOf(f.dateRange!.start)
+        const endM = monthOf(f.dateRange!.end)
+        const count = Math.max(1, Math.min(monthDiff(startM, endM) + 1, 60))
+        return Array.from({ length: count }, (_, i) => addMonths(startM, i))
+      })()
+    : [f.month]
+
+  let profileIncome = 0
+  if (profile.monthlyIncome > 0) {
+    for (const m of months) {
+      const inMonth = txs.filter((t) => monthOf(t.date) === m)
+      const hasSalaryTx = inMonth.some(
+        (t) => t.type === 'income' && (t.category === 'salary' || t.recurrence === 'monthly'),
+      )
+      const hasTxInRange = inPeriod.some((t) => monthOf(t.date) === m)
+      if (!hasSalaryTx && (m >= cm || hasTxInRange)) {
+        profileIncome += profile.monthlyIncome
+      }
+    }
+  }
+
+  const incomes = inPeriod.filter((t) => t.type === 'income')
+  const expenses = inPeriod.filter((t) => t.type === 'expense')
+  const txIncome = sum(incomes.map((t) => t.amount))
+  const paidIncome = sum(incomes.filter((t) => t.status === 'paid').map((t) => t.amount))
+  const pendingIncome = sum(incomes.filter((t) => t.status === 'pending').map((t) => t.amount))
+  const totalExpense = sum(expenses.map((t) => t.amount))
+  const paidExpense = sum(expenses.filter((t) => t.status === 'paid').map((t) => t.amount))
+  const pendingExpense = sum(expenses.filter((t) => t.status === 'pending').map((t) => t.amount))
+  const totalIncome = txIncome + profileIncome
+  const monthlyBalance = totalIncome - totalExpense
+  const commitmentPct = totalIncome > 0 ? (totalExpense / totalIncome) * 100 : 0
+  const balanceAfterPending = profile.currentBalance + pendingIncome - pendingExpense
+
+  return {
+    txIncome,
+    profileIncome,
+    totalIncome,
+    paidIncome,
+    pendingIncome,
+    totalExpense,
+    paidExpense,
+    pendingExpense,
+    monthlyBalance,
+    commitmentPct,
+    balanceAfterPending,
+  }
+}
+
+export function summarizeMonth(txs: Transaction[], month: string, profile?: Profile): MonthSummary {
+  const list = txs.filter((t) => monthOf(t.date) === month)
+  const { total: income, txIncome, profileIncome } = effectiveMonthIncome(txs, month, profile)
   const expenses = list.filter((t) => t.type === 'expense')
   const expense = sum(expenses.map((t) => t.amount))
   const pendingExpense = sum(expenses.filter((t) => t.status === 'pending').map((t) => t.amount))
@@ -69,20 +158,20 @@ export function summarizeMonth(txs: Transaction[], month: string): MonthSummary 
   const byCategory = [...map.entries()]
     .map(([category, value]) => ({ category, value }))
     .sort((a, b) => b.value - a.value)
-  return { month, income, expense, net: income - expense, pendingExpense, byCategory }
+  return { month, income, txIncome, profileIncome, expense, net: income - expense, pendingExpense, byCategory }
 }
 
-export function monthlySeries(txs: Transaction[], endMonth: string, count = 6) {
+export function monthlySeries(txs: Transaction[], endMonth: string, count = 6, profile?: Profile) {
   return Array.from({ length: count }, (_, i) => {
     const m = addMonths(endMonth, i - (count - 1))
-    const s = summarizeMonth(txs, m)
+    const s = summarizeMonth(txs, m, profile)
     return { month: m, label: monthLabel(m), income: s.income, expense: s.expense, net: s.net }
   })
 }
 
 /** Evolução do saldo: parte do saldo atual e desfaz os meses para trás. */
 export function balanceEvolution(txs: Transaction[], profile: Profile, endMonth: string, count = 6) {
-  const series = monthlySeries(txs, endMonth, count)
+  const series = monthlySeries(txs, endMonth, count, profile)
   let balance = profile.currentBalance
   const out = [...series].reverse().map((p) => {
     const point = { label: p.label, balance }
@@ -199,8 +288,8 @@ export function buildAdvice(txs: Transaction[], profile: Profile): Advice[] {
   const m = profileMetrics(profile)
   const cm = currentMonth()
   const proj = projectMonths(txs, profile, 6)
-  const cur = summarizeMonth(txs, cm)
-  const prev = summarizeMonth(txs, addMonths(cm, -1))
+  const cur = summarizeMonth(txs, cm, profile)
+  const prev = summarizeMonth(txs, addMonths(cm, -1), profile)
 
   if (m.commitmentPct > 80)
     out.push({ id: 'commit', level: 'critical', title: 'Comprometimento de renda elevado',
