@@ -28,14 +28,6 @@ export const INCOME_CATEGORIES = DEFAULT_CATEGORIES.filter((c) => c.kind === 'in
 export const expenseCategories = (all: CategoryMeta[] = DEFAULT_CATEGORIES) => all.filter((c) => c.kind === 'expense')
 export const incomeCategories = (all: CategoryMeta[] = DEFAULT_CATEGORIES) => all.filter((c) => c.kind === 'income')
 
-/** Categorias de natureza tipicamente fixa (pertencem ao card Despesas fixas). */
-export const FIXED_BY_NATURE_CATEGORY_IDS: readonly CategoryId[] = ['housing', 'subscriptions']
-
-/** Categorias variáveis sugeridas por padrão para orçamento mensal variável. */
-export const DEFAULT_VARIABLE_CATEGORY_IDS: readonly CategoryId[] = [
-  'food', 'transport', 'leisure', 'health', 'shopping', 'pets', 'education', 'other',
-]
-
 const FALLBACK_CATEGORY: CategoryMeta = { id: 'other', label: 'Outros', color: '#9a9aa2', kind: 'expense' }
 
 export const categoryMeta = (id: CategoryId, all: CategoryMeta[] = DEFAULT_CATEGORIES): CategoryMeta =>

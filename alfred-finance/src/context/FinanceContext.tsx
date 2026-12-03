@@ -5,7 +5,7 @@ import type {
 } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/data/categories'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
-import { filterTransactions, reconcileFixedExpenseTransactions, sanitizeEstimates } from '@/services/financeEngine'
+import { filterTransactions, reconcileFixedExpenseTransactions } from '@/services/financeEngine'
 import type { FinanceData, FinanceRepository } from '@/services/repositories/types'
 import { Splash } from '@/context/AuthContext'
 import { currentMonth, todayISO, uid } from '@/utils/format'
@@ -141,7 +141,7 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
     return {
       profile: data.profile,
       setProfile: (p) => {
-        const cleanProfile: Profile = { ...p, estimates: sanitizeEstimates(p.estimates) }
+        const cleanProfile: Profile = { ...p, estimates: {} }
         const diff = reconcileFixedExpenseTransactions(
           data.transactions,
           data.profile.fixedExpenses,

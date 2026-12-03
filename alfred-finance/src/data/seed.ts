@@ -13,7 +13,7 @@ export const seedProfile: Profile = {
     { id: 'f3', name: 'Plano de saúde', amount: 520, category: 'health' },
     { id: 'f4', name: 'Internet + celular', amount: 190, category: 'subscriptions' },
   ],
-  estimates: { food: 1200, pets: 350, transport: 500, leisure: 600, shopping: 300 },
+  estimates: {},
 }
 
 /** Gera ~4 meses de histórico realista para o app abrir com dados. */

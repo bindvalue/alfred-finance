@@ -1,25 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardHeader, Stat } from '@/components/ui/Card'
 import { Input, fieldClass } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
-import {
-  categoryMeta, DEFAULT_VARIABLE_CATEGORY_IDS, expenseCategories, FIXED_BY_NATURE_CATEGORY_IDS,
-  incomeCategories,
-} from '@/data/categories'
+import { categoryMeta, expenseCategories, incomeCategories } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
-import {
-  fixedExpensesByCategory, profileMetrics, sanitizeEstimates, variableHistorySummary,
-} from '@/services/financeEngine'
+import { profileMetrics } from '@/services/financeEngine'
 import type { CategoryId, CategoryMeta, FixedExpense, Profile, TxType } from '@/types'
 import { formatBRL, formatPct, uid } from '@/utils/format'
 import { CategoryManagerModal } from '@/modules/transactions/CategoryManagerModal'
 import { cn } from '@/utils/cn'
 
-const normalizeProfileForCompare = (p: Profile) => ({ ...p, estimates: sanitizeEstimates(p.estimates) })
+const normalizeProfileForCompare = (p: Profile) => ({ ...p, estimates: {} })
 
 export function ProfileModule() {
   const { profile, setProfile, categories, transactions } = useFinance()
@@ -37,7 +32,7 @@ export function ProfileModule() {
     if (!hadPendingEdits) setDraft(profile)
   }, [profile, draft])
 
-  const m = useMemo(() => profileMetrics(draft), [draft])
+  const m = useMemo(() => profileMetrics(draft, transactions), [draft, transactions])
   const dirty = useMemo(
     () => JSON.stringify(normalizeProfileForCompare(draft)) !== JSON.stringify(normalizeProfileForCompare(profile)),
     [draft, profile],
@@ -54,6 +49,14 @@ export function ProfileModule() {
     setCatOpen(true)
   }
 
+  const subParts = [`fixas ${formatBRL(m.fixedTotal)}`]
+  if (m.installmentsTotal > 0) subParts.push(`parcelas ${formatBRL(m.installmentsTotal)}`)
+  if (m.variableTotal > 0) subParts.push(`variáveis ${formatBRL(m.variableTotal)}`)
+
+  const fixedSharePct = m.totalIncome > 0 ? Math.min((m.fixedTotal / m.totalIncome) * 100, 100) : 0
+  const instSharePct = m.totalIncome > 0 ? Math.min((m.installmentsTotal / m.totalIncome) * 100, Math.max(0, 100 - fixedSharePct)) : 0
+  const varSharePct = m.totalIncome > 0 ? Math.min((m.variableTotal / m.totalIncome) * 100, Math.max(0, 100 - fixedSharePct - instSharePct)) : 0
+
   return (
     <>
       <Topbar title="Perfil financeiro" subtitle="A base de todos os cálculos do Alfred."
@@ -64,11 +67,7 @@ export function ProfileModule() {
           label="Sobra mensal"
           value={formatBRL(m.leftover)}
           tone={m.leftover >= 0 ? 'pos' : 'neg'}
-          sub={
-            m.variableTotal > 0
-              ? `Renda ${formatBRL(m.totalIncome)} − fixas ${formatBRL(m.fixedTotal)} − variáveis ${formatBRL(m.variableTotal)}`
-              : `Renda ${formatBRL(m.totalIncome)} − fixas ${formatBRL(m.fixedTotal)}`
-          }
+          sub={`Renda ${formatBRL(m.totalIncome)} − ${subParts.join(' − ')}`}
         />
         <Stat label="Comprometimento de renda" value={formatPct(m.commitmentPct, 1)}
           tone={m.commitmentPct > 80 ? 'neg' : m.commitmentPct > 70 ? 'warn' : 'pos'} sub="Recomendado: até 70%" />
@@ -76,40 +75,95 @@ export function ProfileModule() {
           sub={m.monthsToReserve === null ? 'Sem sobra para atingir a meta' : m.monthsToReserve === 0 ? 'Meta atingida' : `Meta em ~${m.monthsToReserve} meses`} />
       </section>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader title="Renda e saldo" />
-          <div className="space-y-4 p-5">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <Card className="lg:col-span-7">
+          <CardHeader title="Renda e saldo" subtitle="Valores base usados nas projeções e na planilha" />
+          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
             <Input label="Seu nome" value={draft.name} onChange={(e) => patch({ name: e.target.value })} />
-            <Input
-              label="Salário / renda mensal líquida"
-              money
-              value={draft.monthlyIncome || ''}
-              onChange={(e) => patch({ monthlyIncome: num(e.target.value) })}
-              hint={
-                m.fixedIncomeTotal > 0
-                  ? `+ ${formatBRL(m.fixedIncomeTotal)} de entradas fixas = ${formatBRL(m.totalIncome)}/mês`
-                  : undefined
-              }
-            />
             <Input label="Saldo atual em conta" money value={draft.currentBalance || ''} onChange={(e) => patch({ currentBalance: Number(e.target.value) || 0 })}
               hint="Ponto de partida das projeções." />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input label="Meta de reserva" money value={draft.reserveGoal || ''} onChange={(e) => patch({ reserveGoal: num(e.target.value) })} hint="Sugestão: 6× seus gastos." />
-              <Input label="Reserva atual" money value={draft.reserveCurrent || ''} onChange={(e) => patch({ reserveCurrent: num(e.target.value) })} hint="Sincronizado com o Pé de meia." />
+            <div className="sm:col-span-2">
+              <Input
+                label="Salário / renda mensal líquida"
+                money
+                value={draft.monthlyIncome || ''}
+                onChange={(e) => patch({ monthlyIncome: num(e.target.value) })}
+                hint={
+                  m.fixedIncomeTotal > 0
+                    ? `+ ${formatBRL(m.fixedIncomeTotal)} de entradas fixas = ${formatBRL(m.totalIncome)}/mês`
+                    : undefined
+                }
+              />
             </div>
+            <Input label="Meta de reserva" money value={draft.reserveGoal || ''} onChange={(e) => patch({ reserveGoal: num(e.target.value) })} hint="Sugestão: 6× seus gastos." />
+            <Input label="Reserva atual" money value={draft.reserveCurrent || ''} onChange={(e) => patch({ reserveCurrent: num(e.target.value) })} hint="Sincronizado com o Pé de meia." />
           </div>
         </Card>
 
-        <VariableEstimatesCard
-          draft={draft}
-          patch={patch}
-          total={m.variableTotal}
-          categories={categories}
-          expCats={expCats}
-          transactions={transactions}
-          onOpenNewCategory={(cb) => openCatManager('expense', cb)}
-        />
+        <Card className="flex flex-col lg:col-span-5">
+          <CardHeader
+            title="Composição mensal"
+            subtitle="Perfil fixo + histórico real da planilha"
+            action={
+              <Badge tone={m.commitmentPct > 80 ? 'neg' : m.commitmentPct > 70 ? 'warn' : 'pos'} className="money">
+                {formatPct(m.commitmentPct, 1)}
+              </Badge>
+            }
+          />
+          <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+            <div>
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-elevated">
+                {fixedSharePct > 0 && (
+                  <div className="h-full bg-gold transition-all duration-300" style={{ width: `${fixedSharePct}%` }} title="Despesas fixas" />
+                )}
+                {instSharePct > 0 && (
+                  <div className="h-full bg-warn transition-all duration-300" style={{ width: `${instSharePct}%` }} title="Parcelas ativas" />
+                )}
+                {varSharePct > 0 && (
+                  <div className="h-full bg-ink/50 transition-all duration-300" style={{ width: `${varSharePct}%` }} title="Média variável da planilha" />
+                )}
+              </div>
+
+              <dl className="mt-4 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Entradas totais <span className="text-[11px]">(salário + fixas)</span></dt>
+                  <dd className="money font-medium text-pos">+ {formatBRL(m.totalIncome)}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2 text-muted">
+                    <span className="h-2 w-2 rounded-full bg-gold" />
+                    Despesas fixas <span className="text-[11px]">(perfil)</span>
+                  </dt>
+                  <dd className="money font-medium text-ink">− {formatBRL(m.fixedTotal)}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2 text-muted">
+                    <span className="h-2 w-2 rounded-full bg-warn" />
+                    Parcelas ativas <span className="text-[11px]">(planilha)</span>
+                  </dt>
+                  <dd className="money font-medium text-ink">− {formatBRL(m.installmentsTotal)}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2 text-muted">
+                    <span className="h-2 w-2 rounded-full bg-ink/50" />
+                    Média de variáveis <span className="text-[11px]">(planilha)</span>
+                  </dt>
+                  <dd className="money font-medium text-ink">− {formatBRL(m.variableTotal)}</dd>
+                </div>
+                <div className="flex items-center justify-between border-t border-line pt-2.5">
+                  <dt className="font-medium text-ink">Sobra mensal estimada</dt>
+                  <dd className={cn('money text-base font-semibold', m.leftover >= 0 ? 'text-pos' : 'text-neg')}>
+                    {formatBRL(m.leftover)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <p className="rounded-xl border border-line/70 bg-elevated/40 px-3 py-2 text-[11px] leading-relaxed text-muted">
+              Gastos variáveis e parcelas são apurados automaticamente pela <span className="font-medium text-ink">Planilha de lançamentos</span> — sem estimativas manuais duplicadas.
+            </p>
+          </div>
+        </Card>
       </div>
 
       <FixedItemsCard
@@ -160,259 +214,6 @@ export function ProfileModule() {
 
 const clampDay = (v: string | number, fallback = 10) =>
   Math.max(1, Math.min(31, Math.round(Number(v) || fallback)))
-
-function VariableEstimatesCard({
-  draft, patch, total, categories, expCats, transactions, onOpenNewCategory,
-}: {
-  draft: Profile
-  patch: (p: Partial<Profile>) => void
-  total: number
-  categories: CategoryMeta[]
-  expCats: CategoryMeta[]
-  transactions: ReturnType<typeof useFinance>['transactions']
-  onOpenNewCategory: (cb: (c: CategoryMeta) => void) => void
-}) {
-  const fixedByCat = useMemo(() => fixedExpensesByCategory(draft), [draft])
-  const fixedByNatureSet = useMemo(() => new Set(FIXED_BY_NATURE_CATEGORY_IDS), [])
-  const defaultVariableOrder = useMemo(
-    () => new Map(DEFAULT_VARIABLE_CATEGORY_IDS.map((id, i) => [id, i])),
-    [],
-  )
-  const varHistory = useMemo(() => variableHistorySummary(transactions), [transactions])
-
-  const activeIds = useMemo(() => {
-    const keys = Object.keys(draft.estimates)
-    const expOrder = new Map(expCats.map((c, i) => [c.id, i]))
-    return keys.sort((a, b) => (expOrder.get(a) ?? 999) - (expOrder.get(b) ?? 999))
-  }, [draft.estimates, expCats])
-
-  const activeSet = useMemo(() => new Set(activeIds), [activeIds])
-
-  const selectableCats = useMemo(() => {
-    const eligible = expCats.filter((c) => {
-      if (activeSet.has(c.id) || fixedByNatureSet.has(c.id)) return false
-      // Categorias customizadas usadas apenas em Despesas fixas não devem poluir estimativas variáveis
-      if (c.custom && fixedByCat[c.id]) return false
-      return true
-    })
-    return eligible.sort((a, b) => {
-      const aHasFixed = Boolean(fixedByCat[a.id])
-      const bHasFixed = Boolean(fixedByCat[b.id])
-      if (aHasFixed !== bHasFixed) return aHasFixed ? 1 : -1
-      const aOrder = defaultVariableOrder.get(a.id) ?? 99
-      const bOrder = defaultVariableOrder.get(b.id) ?? 99
-      if (aOrder !== bOrder) return aOrder - bOrder
-      return a.label.localeCompare(b.label, 'pt-BR')
-    })
-  }, [expCats, activeSet, fixedByNatureSet, fixedByCat, defaultVariableOrder])
-
-  const quickChips = useMemo(
-    () =>
-      DEFAULT_VARIABLE_CATEGORY_IDS.map((id) => expCats.find((c) => c.id === id))
-        .filter((c): c is CategoryMeta => Boolean(c && !activeSet.has(c.id) && !fixedByCat[c.id]))
-        .slice(0, 5),
-    [expCats, activeSet, fixedByCat],
-  )
-
-  const [selectedCat, setSelectedCat] = useState<CategoryId>('food')
-  const [amount, setAmount] = useState('')
-  const amountWrapRef = useRef<HTMLDivElement>(null)
-
-  const effectiveCat = selectableCats.some((c) => c.id === selectedCat)
-    ? selectedCat
-    : (selectableCats[0]?.id ?? '')
-
-  const addEstimate = () => {
-    const val = Number(amount)
-    if (!effectiveCat || !(val > 0)) return
-    patch({ estimates: { ...draft.estimates, [effectiveCat]: Math.round(val * 100) / 100 } })
-    setAmount('')
-  }
-
-  const updateEstimate = (catId: CategoryId, raw: string) => {
-    const val = Math.max(Number(raw) || 0, 0)
-    patch({ estimates: { ...draft.estimates, [catId]: val } })
-  }
-
-  const removeEstimate = (catId: CategoryId) => {
-    const next = { ...draft.estimates }
-    delete next[catId]
-    patch({ estimates: next })
-  }
-
-  const applyHistoryAverage = () => {
-    const next: Profile['estimates'] = {}
-    for (const [catId, val] of Object.entries(varHistory.byCategory)) {
-      if (fixedByNatureSet.has(catId)) continue
-      if (val && val > 0) next[catId] = val
-    }
-    patch({ estimates: next })
-  }
-
-  return (
-    <Card className="flex flex-col">
-      <CardHeader
-        title="Estimativas mensais (variáveis)"
-        subtitle="Orçamento de gastos do dia a dia que variam todo mês · contas fixas ficam abaixo."
-        action={<Badge tone="gold" className="money">{formatBRL(total)}</Badge>}
-      />
-
-      <div className="space-y-3 border-b border-line bg-elevated/25 p-5">
-        {selectableCats.length > 0 ? (
-          <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-[1fr_130px_auto]">
-            <Select
-              label="Categoria variável"
-              value={effectiveCat}
-              onChange={(v) => setSelectedCat(v as CategoryId)}
-              options={selectableCats.map((c) => ({
-                value: c.id,
-                label: fixedByCat[c.id] ? `${c.label} · já tem fixa` : c.label,
-                color: c.color,
-              }))}
-              footer={(close) => (
-                <button
-                  type="button"
-                  onClick={() => { close(); onOpenNewCategory((created) => setSelectedCat(created.id)) }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-gold hover:bg-gold/10"
-                >
-                  <Plus size={14} />Nova categoria
-                </button>
-              )}
-            />
-            <div ref={amountWrapRef}>
-              <Input
-                label="Estimativa mensal"
-                money
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addEstimate()}
-              />
-            </div>
-            <Button variant="secondary" disabled={!effectiveCat || !(Number(amount) > 0)} onClick={addEstimate}>
-              <Plus size={16} />Adicionar
-            </Button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-2 text-xs text-muted">
-            <span>Todas as categorias variáveis disponíveis já possuem estimativa.</span>
-            <Button size="sm" variant="ghost" onClick={() => onOpenNewCategory((created) => setSelectedCat(created.id))}>
-              <Plus size={14} />Nova categoria
-            </Button>
-          </div>
-        )}
-
-        {quickChips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-muted">Sugestões:</span>
-            {quickChips.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  setSelectedCat(c.id)
-                  amountWrapRef.current?.querySelector('input')?.focus()
-                }}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition',
-                  effectiveCat === c.id
-                    ? 'border-gold/50 bg-gold/15 text-gold'
-                    : 'border-line bg-elevated text-muted hover:border-gold/40 hover:text-ink',
-                )}
-              >
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: c.color }} />
-                {c.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1">
-        {activeIds.length === 0 ? (
-          <div className="px-5 py-8 text-center">
-            <div className="text-sm font-medium text-ink">Nenhuma estimativa variável cadastrada</div>
-            <p className="mt-1 text-xs text-muted">
-              Adicione apenas categorias de gastos variáveis do dia a dia (ex.: Alimentação, Transporte, Lazer). Contas recorrentes vão em <span className="font-medium text-ink">Despesas fixas</span>.
-            </p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-line px-5">
-            {activeIds.map((catId) => {
-              const meta = categoryMeta(catId, categories)
-              const fx = fixedByCat[catId]
-              const isFixedNature = fixedByNatureSet.has(catId)
-              return (
-                <li key={catId} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: meta.color }} />
-                      <span className="truncate font-medium text-ink">{meta.label}</span>
-                    </div>
-                    {fx ? (
-                      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-warn">
-                        <AlertTriangle size={12} className="shrink-0" />
-                        <span>
-                          Já há <span className="money font-medium">{formatBRL(fx.total)}</span> em Despesas fixas ({fx.names.join(', ')}) — mantenha aqui só extras variáveis.
-                        </span>
-                      </div>
-                    ) : isFixedNature ? (
-                      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
-                        <AlertTriangle size={12} className="shrink-0 text-warn" />
-                        <span>Categoria normalmente fixa — considere mover para Despesas fixas abaixo.</span>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <div
-                      className={cn(
-                        'flex h-9 w-28 items-center gap-1.5 rounded-xl border border-line bg-elevated px-2.5 transition sm:w-32',
-                        'hover:border-muted/50 focus-within:border-gold/60 focus-within:ring-2 focus-within:ring-gold/60',
-                      )}
-                    >
-                      <span className="shrink-0 select-none text-xs text-muted">R$</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        inputMode="decimal"
-                        aria-label={`Estimativa mensal para ${meta.label}`}
-                        value={draft.estimates[catId] || ''}
-                        onChange={(e) => updateEstimate(catId, e.target.value)}
-                        className="money min-w-0 flex-1 bg-transparent text-right text-sm text-ink outline-none placeholder:text-muted/70"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`Remover estimativa de ${meta.label}`}
-                      onClick={() => removeEstimate(catId)}
-                      className="rounded-lg p-1.5 text-muted transition hover:bg-neg/15 hover:text-neg"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </div>
-
-      {varHistory.monthsCount > 0 && (
-        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line bg-elevated/30 px-5 py-3 text-xs">
-          <span className="flex items-center gap-1.5 text-muted">
-            <Sparkles size={13} className="shrink-0 text-gold" />
-            Média real ({varHistory.monthsCount} {varHistory.monthsCount === 1 ? 'mês' : 'meses'}):
-            <span className="money font-medium text-ink">{formatBRL(varHistory.avgTotal)}/mês</span>
-          </span>
-          <Button size="sm" variant="ghost" onClick={applyHistoryAverage}>
-            Aplicar média real
-          </Button>
-        </div>
-      )}
-    </Card>
-  )
-}
 
 function FixedItemsCard({
   kind, title, subtitle, placeholder, newLabel, dayLabel, defaultDay, defaultCat,

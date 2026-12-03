@@ -10,7 +10,7 @@ export function useFinanceSummary() {
     const month = filters.month
     const summary = summarizeMonth(transactions, month, profile)
     const prev = summarizeMonth(transactions, addMonths(month, -1), profile)
-    const metrics = profileMetrics(profile)
+    const metrics = profileMetrics(profile, transactions)
     return {
       month, summary, prev, metrics,
       health: healthScore(metrics),

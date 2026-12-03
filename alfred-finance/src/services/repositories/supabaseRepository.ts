@@ -80,7 +80,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
           reserveSyncedAt: p.data.reserve_synced_at ?? undefined,
           balanceSource: (p.data.balance_source ?? 'manual') as TxSource,
           balanceSyncedAt: p.data.balance_synced_at ?? undefined,
-          estimates: p.data.estimates ?? {},
+          estimates: {},
           fixedExpenses: (fx.data ?? []).map<FixedExpense>((f) => ({
             id: f.id,
             type: (f.type ?? 'expense') as TxType,
@@ -179,7 +179,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         reserve_synced_at: p.reserveSyncedAt ?? null,
         balance_source: p.balanceSource ?? 'manual',
         balance_synced_at: p.balanceSyncedAt ?? null,
-        estimates: p.estimates,
+        estimates: {},
       })).error)
       await syncSet('fixed_expenses', p.fixedExpenses.map((f) => ({
         id: f.id, user_id: userId, type: f.type ?? 'expense', name: f.name, amount: f.amount, category: f.category, due_day: f.dueDay ?? 10,

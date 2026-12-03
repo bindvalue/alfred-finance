@@ -56,8 +56,8 @@ export interface Profile {
   name: string
   monthlyIncome: number
   fixedExpenses: FixedExpense[]
-  /** Estimativa mensal de gastos variáveis por categoria */
-  estimates: Partial<Record<CategoryId, number>>
+  /** Campo legado mantido por compatibilidade de schema; gastos variáveis agora vêm da planilha. */
+  estimates?: Partial<Record<CategoryId, number>>
   reserveGoal: number
   reserveCurrent: number
   reserveMonthlyContribution?: number
