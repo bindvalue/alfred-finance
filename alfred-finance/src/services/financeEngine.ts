@@ -195,11 +195,32 @@ export interface ProfileMetrics {
   monthsToReserve: number | null
 }
 
+export function sanitizeEstimates(estimates: Profile['estimates']): Profile['estimates'] {
+  const clean: Profile['estimates'] = {}
+  for (const [k, raw] of Object.entries(estimates ?? {})) {
+    const v = Number(raw)
+    if (Number.isFinite(v) && v > 0) clean[k] = Math.round(v * 100) / 100
+  }
+  return clean
+}
+
+export function fixedExpensesByCategory(p: Profile): Record<CategoryId, { total: number; names: string[] }> {
+  const map: Record<CategoryId, { total: number; names: string[] }> = {}
+  for (const f of p.fixedExpenses) {
+    if ((f.type ?? 'expense') !== 'expense' || !(f.amount > 0)) continue
+    const entry = map[f.category] ?? { total: 0, names: [] }
+    entry.total = Math.round((entry.total + f.amount) * 100) / 100
+    if (f.name.trim()) entry.names.push(f.name.trim())
+    map[f.category] = entry
+  }
+  return map
+}
+
 export function profileMetrics(p: Profile): ProfileMetrics {
   const fixedTotal = sum(p.fixedExpenses.filter((f) => (f.type ?? 'expense') === 'expense').map((f) => f.amount))
   const fixedIncomeTotal = sum(p.fixedExpenses.filter((f) => f.type === 'income').map((f) => f.amount))
   const totalIncome = p.monthlyIncome + fixedIncomeTotal
-  const variableTotal = sum(Object.values(p.estimates).map((v) => v ?? 0))
+  const variableTotal = sum(Object.values(p.estimates).map((v) => (Number.isFinite(v) && (v ?? 0) > 0 ? (v ?? 0) : 0)))
   const committed = fixedTotal + variableTotal
   const leftover = totalIncome - committed
   const commitmentPct = totalIncome > 0 ? (committed / totalIncome) * 100 : 0
@@ -236,6 +257,38 @@ export function variableAverage(txs: Transaction[], profile: Profile, refMonth =
     )
     .filter((v) => v > 0)
   return totals.length ? sum(totals) / totals.length : profileMetrics(profile).variableTotal
+}
+
+/** Resumo de gastos variáveis reais por categoria nos últimos 3 meses fechados. */
+export function variableHistorySummary(txs: Transaction[], refMonth = currentMonth()): {
+  monthsCount: number
+  avgTotal: number
+  byCategory: Partial<Record<CategoryId, number>>
+} {
+  const months = [-3, -2, -1].map((i) => addMonths(refMonth, i))
+  const activeMonths = months.filter((m) =>
+    txs.some((t) => t.type === 'expense' && t.recurrence === 'none' && monthOf(t.date) === m),
+  )
+  if (!activeMonths.length) return { monthsCount: 0, avgTotal: 0, byCategory: {} }
+
+  const activeSet = new Set(activeMonths)
+  const totalsByCat: Partial<Record<CategoryId, number>> = {}
+  let grandTotal = 0
+  for (const t of txs) {
+    if (t.type !== 'expense' || t.recurrence !== 'none' || !activeSet.has(monthOf(t.date))) continue
+    grandTotal += t.amount
+    totalsByCat[t.category] = (totalsByCat[t.category] ?? 0) + t.amount
+  }
+
+  const byCategory: Partial<Record<CategoryId, number>> = {}
+  for (const [cat, total] of Object.entries(totalsByCat)) {
+    if (total && total > 0) byCategory[cat] = Math.round((total / activeMonths.length) * 100) / 100
+  }
+  return {
+    monthsCount: activeMonths.length,
+    avgTotal: Math.round((grandTotal / activeMonths.length) * 100) / 100,
+    byCategory,
+  }
 }
 
 /** Parcelas previstas em `month`: usa parcelas já lançadas para o mês ou extrapola até o total. */
@@ -314,6 +367,22 @@ export function buildAdvice(txs: Transaction[], profile: Profile): Advice[] {
   if (m.leftover <= 0)
     out.push({ id: 'no-leftover', level: 'critical', title: 'Sem sobra mensal',
       message: 'Suas despesas estimadas igualam ou superam a renda. Revise as estimativas do perfil.' })
+
+  const fixedByCat = fixedExpensesByCategory(profile)
+  const overlappingRefs = Object.entries(sanitizeEstimates(profile.estimates))
+    .filter(([catId, est]) => {
+      const fx = fixedByCat[catId]
+      return fx && (est ?? 0) >= fx.total * 0.75
+    })
+    .map(([catId]) => fixedByCat[catId].names.join(', ') || catId)
+  if (overlappingRefs.length > 0) {
+    out.push({
+      id: 'estimate-fixed-overlap',
+      level: 'warning',
+      title: 'Possível dupla contagem no perfil',
+      message: `Há estimativas variáveis na mesma categoria de contas já lançadas em Despesas fixas (${overlappingRefs.join('; ')}). Revise o Perfil financeiro para manter em estimativas apenas gastos extras.`,
+    })
+  }
 
   if (prev.expense > 0 && cur.expense > prev.expense * 1.15)
     out.push({ id: 'spike', level: 'warning', title: 'Gastos acima do mês anterior',
