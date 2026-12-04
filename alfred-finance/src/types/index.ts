@@ -35,6 +35,8 @@ export interface Transaction {
   paidAt?: string // YYYY-MM-DD (data efetiva de pagamento/recebimento)
   source: TxSource
   externalId?: string // id no provedor Open Finance (conciliação)
+  wishId?: string
+  wishItemId?: string
 }
 
 export interface FixedExpense {
@@ -83,6 +85,8 @@ export interface Filters {
   recurrence: Recurrence | 'all'
   status: StatusFilter
   search: string
+  source?: TxSource | 'all'
+  wishId?: string | 'all' | 'linked' | 'unlinked'
 }
 
 export type Theme = 'dark' | 'light'
@@ -91,11 +95,19 @@ export type Theme = 'dark' | 'light'
 export type WishKind = 'car' | 'moto' | 'equipment' | 'home' | 'other'
 export type WishPaymentMode = 'cash' | 'installment' | 'financed'
 
+export interface WishItem {
+  id: string
+  label: string
+  amount: number
+  note?: string
+}
+
 export interface WishInput {
   label: string
   kind: WishKind
   paymentMode?: WishPaymentMode
   price: number
+  items?: WishItem[]
   cashDiscountPct?: number // desconto % quando pago à vista
   oneTimeExtras?: number // frete, instalação, documentação, imprevistos
   downPayment: number
@@ -215,6 +227,8 @@ export interface ExternalTransaction {
   suggestedCategory: CategoryId
   /** id do lançamento manual com o qual foi conciliado automaticamente */
   matchedTransactionId?: string
+  wishId?: string
+  wishItemId?: string
 }
 
 export interface OpenFinanceState {

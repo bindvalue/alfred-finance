@@ -26,6 +26,7 @@ migration já aplicada; para mudar algo, crie uma nova.
 | 16 | `20261202134500_investments_units_and_price.sql` | Quantidade de cotas (`quantity`) e preço unitário (`unit_price`) em `investments` |
 | 17 | `20261202141000_open_finance_ready_reserves_and_investments.sql` | Prontidão Open Finance em `profiles`, `reserve_entries`, `investments` e `investment_movements` |
 | 18 | `20261202143000_reserve_entries_liquidity_modality.sql` | Modalidade de liquidez diária nos lançamentos do Pé de Meia (`reserve_entries.modality`) |
+| 19 | `20261204123000_transactions_wish_link.sql` | Vínculo opcional de `transactions` e `of_transactions` a orçamentos (`wish_id`) e sub-itens (`wish_item_id`) |
 
 Outros arquivos:
 - [`seed.sql`](./seed.sql) — dados de demonstração **opcionais** para um usuário existente.
@@ -35,7 +36,7 @@ Outros arquivos:
 
 | Projeto | Ref | Etapas aplicadas |
 |---|---|---|
-| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–18 (02/12/2026, via MCP) |
+| Alfred (sa-east-1) | `wzakzwivroezbiwmgjnx` | 1–19 (04/12/2026, via MCP) |
 
 > As etapas foram aplicadas via MCP, que registra as migrations com timestamp próprio no histórico
 > do Supabase. Se for usar `supabase db push` depois, rode `supabase migration repair` ou

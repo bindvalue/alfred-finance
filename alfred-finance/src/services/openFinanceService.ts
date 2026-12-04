@@ -135,6 +135,7 @@ export function toTransaction(e: ExternalTransaction): Transaction {
     id: uid(), type: e.amount > 0 ? 'income' : 'expense', description: e.description,
     amount: Math.abs(e.amount), category: e.suggestedCategory, date: e.date,
     recurrence: 'none', paymentMethod: 'pix', status: 'paid', source: 'open-finance', externalId: e.id,
+    wishId: e.wishId, wishItemId: e.wishItemId,
   }
 }
 

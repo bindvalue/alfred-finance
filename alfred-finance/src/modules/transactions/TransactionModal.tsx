@@ -26,7 +26,7 @@ interface Props {
 }
 
 export function TransactionModal({ open, onClose, editing, onOpenCategories }: Props) {
-  const { addTransaction, addTransactions, updateTransaction, categories } = useFinance()
+  const { addTransaction, addTransactions, updateTransaction, categories, wishes } = useFinance()
   const [d, setD] = useState<Draft>(blank)
   const [inst, setInst] = useState({ current: 1, total: 12 })
   const [amountMode, setAmountMode] = useState<'per' | 'total'>('per')
@@ -42,6 +42,8 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }))
   const cats = d.type === 'income' ? incomeCategories(categories) : expenseCategories(categories)
+  const selectedWish = d.wishId ? wishes.find((w) => w.id === d.wishId) : undefined
+  const selectedWishItems = selectedWish?.input.items ?? []
   const valid = d.description.trim() && d.amount > 0 && d.date
 
   const remainingInstallments = Math.max(1, inst.total - inst.current + 1)
@@ -110,7 +112,12 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
       <div className="space-y-4">
         <div className="flex rounded-xl border border-line bg-elevated p-0.5 text-sm">
           {(['expense', 'income'] as TxType[]).map((t) => (
-            <button key={t} type="button" onClick={() => setD((p) => ({ ...p, type: t, category: (t === 'income' ? 'salary' : 'food') as CategoryId }))}
+            <button key={t} type="button" onClick={() => setD((p) => ({
+              ...p,
+              type: t,
+              category: (t === 'income' ? 'salary' : 'food') as CategoryId,
+              ...(t === 'income' ? { wishId: undefined, wishItemId: undefined } : {}),
+            }))}
               className={cn('flex-1 rounded-[10px] py-2 transition', d.type === t
                 ? t === 'income' ? 'bg-pos/20 text-pos' : 'bg-neg/20 text-neg' : 'text-muted')}>
               {t === 'income' ? 'Entrada' : 'Saída'}
@@ -170,6 +177,31 @@ export function TransactionModal({ open, onClose, editing, onOpenCategories }: P
             value={d.paidAt ?? todayISO()}
             onChange={(v) => set('paidAt', v)}
           />
+        )}
+
+        {d.type === 'expense' && wishes.length > 0 && (
+          <div className={cn('grid grid-cols-1 gap-3', selectedWishItems.length > 0 && 'sm:grid-cols-2')}>
+            <Select
+              label="Orçamento vinculado (opcional)"
+              value={d.wishId ?? ''}
+              onChange={(v) => setD((p) => ({ ...p, wishId: v || undefined, wishItemId: undefined }))}
+              options={[
+                { value: '', label: 'Nenhum orçamento' },
+                ...wishes.filter((w) => w.status !== 'archived' || w.id === d.wishId).map((w) => ({ value: w.id, label: w.label })),
+              ]}
+            />
+            {selectedWishItems.length > 0 && (
+              <Select
+                label="Item do orçamento"
+                value={d.wishItemId ?? ''}
+                onChange={(v) => set('wishItemId', v || undefined)}
+                options={[
+                  { value: '', label: 'Orçamento geral' },
+                  ...selectedWishItems.map((it) => ({ value: it.id, label: it.label || 'Item' })),
+                ]}
+              />
+            )}
+          </div>
         )}
 
         {d.recurrence === 'installment' && (

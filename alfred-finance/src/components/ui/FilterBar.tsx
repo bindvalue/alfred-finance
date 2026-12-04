@@ -5,11 +5,11 @@ import { MonthPicker } from './MonthPicker'
 import { DateRangePicker } from './DatePicker'
 import { useFinance } from '@/context/FinanceContext'
 import { monthStartEnd } from '@/utils/format'
-import type { CategoryId, Filters, Recurrence, StatusFilter, TxType } from '@/types'
+import type { CategoryId, Filters, Recurrence, StatusFilter, TxSource, TxType } from '@/types'
 import { cn } from '@/utils/cn'
 
 export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (f: Partial<Filters>) => void }) {
-  const { categories } = useFinance()
+  const { categories, wishes } = useFinance()
   const range = filters.dateRange ?? monthStartEnd(filters.month)
 
   const setDateMode = (mode: 'month' | 'range') => {
@@ -77,6 +77,35 @@ export function FilterBar({ filters, onChange }: { filters: Filters; onChange: (
           ]}
         />
       </div>
+
+      <div className="w-full sm:w-40">
+        <Select
+          value={filters.source ?? 'all'}
+          onChange={(v) => onChange({ source: v as TxSource | 'all' })}
+          aria-label="Origem"
+          options={[
+            { value: 'all', label: 'Todas origens' },
+            { value: 'open-finance', label: 'Open Finance' },
+            { value: 'manual', label: 'Manuais' },
+          ]}
+        />
+      </div>
+
+      {wishes.length > 0 && (
+        <div className="w-full sm:w-48">
+          <Select
+            value={filters.wishId ?? 'all'}
+            onChange={(v) => onChange({ wishId: v })}
+            aria-label="Orçamento vinculado"
+            options={[
+              { value: 'all', label: 'Todos orçamentos' },
+              { value: 'linked', label: 'Com orçamento' },
+              { value: 'unlinked', label: 'Sem orçamento' },
+              ...wishes.map((w) => ({ value: w.id, label: w.label })),
+            ]}
+          />
+        </div>
+      )}
 
       <div className="flex h-10 rounded-xl border border-line bg-elevated p-0.5 text-sm">
         {([['all', 'Todos'], ['income', 'Entradas'], ['expense', 'Saídas']] as [TxType | 'all', string][]).map(([v, l]) => (

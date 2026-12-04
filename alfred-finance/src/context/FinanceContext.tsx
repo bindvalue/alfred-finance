@@ -78,6 +78,8 @@ const DEFAULT_FILTERS: Filters = {
   recurrence: 'all',
   status: 'all',
   search: '',
+  source: 'all',
+  wishId: 'all',
 }
 
 export function FinanceProvider({ repo, children }: { repo: FinanceRepository; children: ReactNode }) {
@@ -330,7 +332,21 @@ export function FinanceProvider({ repo, children }: { repo: FinanceRepository; c
         return wish
       },
       removeWish: (id) => {
-        setData((d) => d && { ...d, wishes: (d.wishes ?? []).filter((w) => w.id !== id) })
+        setData((d) =>
+          d && {
+            ...d,
+            wishes: (d.wishes ?? []).filter((w) => w.id !== id),
+            transactions: d.transactions.map((t) =>
+              t.wishId === id ? { ...t, wishId: undefined, wishItemId: undefined } : t,
+            ),
+            openFinance: {
+              ...d.openFinance,
+              imported: d.openFinance.imported.map((e) =>
+                e.wishId === id ? { ...e, wishId: undefined, wishItemId: undefined } : e,
+              ),
+            },
+          },
+        )
         persist(repo.deleteWish(id))
       },
       reserveEntries: data.reserveEntries ?? [],

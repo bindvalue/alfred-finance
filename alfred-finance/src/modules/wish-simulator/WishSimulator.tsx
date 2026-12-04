@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, Archive, Bike, BookmarkCheck, Car, Check, CheckCircle2,
-  ChevronDown, Copy, Home, Laptop, MoreHorizontal, Package, Pencil,
-  PiggyBank, Plus, Save, Sparkles, Trash2,
+  ChevronDown, Copy, Home, Landmark, Laptop, Link2, ListChecks, MoreHorizontal,
+  Package, Pencil, PiggyBank, Plus, Save, Search, Sparkles, Trash2, Unlink,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
 import { Badge } from '@/components/ui/Badge'
@@ -10,19 +10,23 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import { Dropdown } from '@/components/ui/Dropdown'
 import { Field, Input, fieldClass } from '@/components/ui/Input'
+import { Modal } from '@/components/ui/Modal'
 import { MonthPicker } from '@/components/ui/MonthPicker'
 import { Select } from '@/components/ui/Select'
 import { ProjectionChart } from '@/components/charts/Charts'
+import { categoryMeta } from '@/data/categories'
 import { useFinance } from '@/context/FinanceContext'
 import {
-  normalizeWishInput, projectWishCashflow, simulateWish,
+  normalizeWishInput, projectWishCashflow, simulateWish, summarizeWishRealized,
 } from '@/services/financeEngine'
 import type {
-  Verdict, WishAlternative, WishInput, WishKind, WishPaymentMode,
-  WishSimulation, WishStatus,
+  Transaction, TxSource, Verdict, WishAlternative, WishInput, WishItem, WishKind,
+  WishPaymentMode, WishSimulation, WishStatus,
 } from '@/types'
-import { addMonths, currentMonth, formatBRL, formatPct, monthLabel } from '@/utils/format'
+import { addMonths, currentMonth, formatBRL, formatDate, formatPct, monthLabel, uid } from '@/utils/format'
 import { cn } from '@/utils/cn'
+
+const OTHER_ITEM_PRESETS = ['Passagem', 'Hospedagem', 'Alimentação', 'Combustível', 'Aluguel de carro', 'Passeios']
 
 const KINDS: { value: WishKind; label: string; icon: typeof Laptop }[] = [
   { value: 'equipment', label: 'Equipamento', icon: Laptop },
@@ -71,6 +75,7 @@ const emptyInput = (): WishInput => ({
   kind: 'equipment',
   paymentMode: 'installment',
   price: 0,
+  items: [],
   cashDiscountPct: 0,
   oneTimeExtras: 0,
   downPayment: 0,
@@ -95,7 +100,7 @@ const formatModeShort = (mode: WishPaymentMode, installments: number) => {
 }
 
 export function WishSimulator() {
-  const { profile, transactions, wishes, saveWish, removeWish } = useFinance()
+  const { profile, transactions, categories, wishes, saveWish, removeWish, updateTransaction } = useFinance()
 
   const [activeId, setActiveId] = useState<string | null>(() => wishes[0]?.id ?? null)
   const [w, setW] = useState<WishInput>(() =>
@@ -111,10 +116,21 @@ export function WishSimulator() {
   })
   const [savedFlash, setSavedFlash] = useState(false)
 
+  // Itens customizados (modalidade "Outro")
+  const [newItemLabel, setNewItemLabel] = useState('')
+  const [newItemAmount, setNewItemAmount] = useState('')
+  const itemAmountWrapRef = useRef<HTMLDivElement>(null)
+
+  // Modal de vínculo com lançamentos / Open Finance
+  const [linkModalOpen, setLinkModalOpen] = useState(false)
+  const [linkSourceFilter, setLinkSourceFilter] = useState<'all' | TxSource>('all')
+  const [linkSearch, setLinkSearch] = useState('')
+  const [linkTargetItemId, setLinkTargetItemId] = useState('')
+
   const activeWish = useMemo(() => wishes.find((item) => item.id === activeId) ?? null, [wishes, activeId])
 
   const dirty = useMemo(() => {
-    if (!activeWish) return Boolean(w.label.trim() || w.price > 0 || (w.oneTimeExtras ?? 0) > 0)
+    if (!activeWish) return Boolean(w.label.trim() || w.price > 0 || (w.oneTimeExtras ?? 0) > 0 || (w.items?.length ?? 0) > 0)
     return (
       JSON.stringify({ input: normalizeWishInput(w), status, notes }) !==
       JSON.stringify({ input: normalizeWishInput(activeWish.input), status: activeWish.status, notes: activeWish.notes })
@@ -133,6 +149,18 @@ export function WishSimulator() {
     () => projectWishCashflow(transactions, profile, normW, r, 12),
     [transactions, profile, normW, r],
   )
+  const activeRealized = useMemo(
+    () => (activeWish ? summarizeWishRealized(activeWish, transactions) : null),
+    [activeWish, transactions],
+  )
+  const linkableExpenses = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase()
+    return transactions
+      .filter((t) => t.type === 'expense')
+      .filter((t) => linkSourceFilter === 'all' || t.source === linkSourceFilter)
+      .filter((t) => !q || t.description.toLowerCase().includes(q))
+      .sort((a, b) => (a.date < b.date ? 1 : -1))
+  }, [transactions, linkSourceFilter, linkSearch])
 
   const visibleWishes = useMemo(
     () => (statusFilter === 'all' ? wishes : wishes.filter((item) => item.status === statusFilter)),
@@ -175,6 +203,8 @@ export function WishSimulator() {
     setStatus(item.status)
     setNotes(item.notes)
     setExtrasOpen(normalized.kind === 'car' || normalized.kind === 'moto' || hasExtras(normalized))
+    setNewItemLabel('')
+    setNewItemAmount('')
     setSavedFlash(false)
   }
 
@@ -184,6 +214,8 @@ export function WishSimulator() {
     setStatus('planning')
     setNotes('')
     setExtrasOpen(false)
+    setNewItemLabel('')
+    setNewItemAmount('')
     setSavedFlash(false)
   }
 
@@ -249,7 +281,72 @@ export function WishSimulator() {
 
   const applyAlternative = (alt: WishAlternative) => {
     setSavedFlash(false)
-    setW((prev) => normalizeWishInput({ ...prev, ...alt.patch }))
+    setW((prev) => {
+      let nextItems = prev.items
+      if (alt.patch.price !== undefined && prev.items?.length && prev.price > 0) {
+        const ratio = alt.patch.price / prev.price
+        nextItems = prev.items.map((i) => ({ ...i, amount: Math.round(i.amount * ratio * 100) / 100 }))
+      }
+      return normalizeWishInput({ ...prev, ...alt.patch, items: nextItems })
+    })
+  }
+
+  const addWishItem = () => {
+    const lbl = newItemLabel.trim()
+    const amt = Math.round((Number(newItemAmount) || 0) * 100) / 100
+    if (!lbl || !(amt > 0)) return
+    setSavedFlash(false)
+    setW((prev) => {
+      const items: WishItem[] = [...(prev.items ?? []), { id: uid(), label: lbl, amount: amt }]
+      const sumPrice = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100
+      return { ...prev, items, price: sumPrice }
+    })
+    setNewItemLabel('')
+    setNewItemAmount('')
+  }
+
+  const updateWishItemAmount = (itemId: string, raw: string) => {
+    const amt = Math.round(Math.max(Number(raw) || 0, 0) * 100) / 100
+    setSavedFlash(false)
+    setW((prev) => {
+      const items = (prev.items ?? []).map((i) => (i.id === itemId ? { ...i, amount: amt } : i))
+      const sumPrice = Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100
+      return { ...prev, items, price: sumPrice }
+    })
+  }
+
+  const updateWishItemLabel = (itemId: string, label: string) => {
+    setSavedFlash(false)
+    setW((prev) => ({
+      ...prev,
+      items: (prev.items ?? []).map((i) => (i.id === itemId ? { ...i, label } : i)),
+    }))
+  }
+
+  const removeWishItem = (itemId: string) => {
+    setSavedFlash(false)
+    setW((prev) => {
+      const items = (prev.items ?? []).filter((i) => i.id !== itemId)
+      const sumPrice = items.length > 0 ? Math.round(items.reduce((a, i) => a + i.amount, 0) * 100) / 100 : prev.price
+      return { ...prev, items, price: sumPrice }
+    })
+  }
+
+  const openLinkModal = (defaultItemId = '') => {
+    setLinkTargetItemId(defaultItemId)
+    setLinkSourceFilter('all')
+    setLinkSearch('')
+    setLinkModalOpen(true)
+  }
+
+  const toggleLinkTx = (tx: Transaction) => {
+    if (!activeWish) return
+    const alreadyOnTarget = tx.wishId === activeWish.id && (tx.wishItemId ?? '') === linkTargetItemId
+    if (alreadyOnTarget) {
+      updateTransaction({ ...tx, wishId: undefined, wishItemId: undefined })
+    } else {
+      updateTransaction({ ...tx, wishId: activeWish.id, wishItemId: linkTargetItemId || undefined })
+    }
   }
 
   const isVehicle = normW.kind === 'car' || normW.kind === 'moto'
@@ -347,6 +444,8 @@ export function WishSimulator() {
               const KindIcon = KINDS.find((k) => k.value === item.kind)?.icon ?? Package
               const normItem = normalizeWishInput(item.input)
               const live = simulateWish(normItem, transactions, profile)
+              const realized = summarizeWishRealized(item, transactions)
+              const realizedPct = live.totalPaid > 0 ? Math.min((realized.totalRealized / live.totalPaid) * 100, 100) : 0
               const verdictMeta = VERDICT[live.verdict]
               const stMeta = STATUS_META[item.status]
               return (
@@ -373,6 +472,9 @@ export function WishSimulator() {
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
                           <Badge tone={verdictMeta.tone}>{verdictMeta.label}</Badge>
+                          {normItem.items.length > 0 && (
+                            <Badge tone="neutral">{normItem.items.length} {normItem.items.length === 1 ? 'item' : 'itens'}</Badge>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -392,6 +494,21 @@ export function WishSimulator() {
                     </div>
                   </div>
 
+                  {normItem.items.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                      {normItem.items.slice(0, 3).map((sub) => (
+                        <span key={sub.id} className="truncate rounded-md bg-elevated px-2 py-0.5">
+                          {sub.label || 'Item'} · <span className="money text-ink">{formatBRL(sub.amount)}</span>
+                        </span>
+                      ))}
+                      {normItem.items.length > 3 && (
+                        <span className="rounded-md bg-elevated px-2 py-0.5 text-muted">
+                          +{normItem.items.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line/70 pt-2.5 text-xs">
                     <div>
                       <dt className="text-muted">Total</dt>
@@ -410,6 +527,25 @@ export function WishSimulator() {
                       </dd>
                     </div>
                   </dl>
+
+                  {realized.totalRealized > 0 && (
+                    <div className="mt-2.5 border-t border-line/60 pt-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-muted">
+                          Realizado ({realized.txs.length} {realized.txs.length === 1 ? 'gasto' : 'gastos'})
+                        </span>
+                        <span className={cn('money font-medium', realized.totalRealized > live.totalPaid ? 'text-neg' : 'text-pos')}>
+                          {formatBRL(realized.totalRealized)}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1 overflow-hidden rounded-full bg-elevated">
+                        <div
+                          className={cn('h-full rounded-full transition-all', realized.totalRealized > live.totalPaid ? 'bg-neg' : 'bg-pos')}
+                          style={{ width: `${realizedPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </Card>
               )
             })}
@@ -457,13 +593,126 @@ export function WishSimulator() {
               placeholder={namePlaceholder}
             />
 
+            {normW.kind === 'other' && (
+              <div className="space-y-3 rounded-2xl border border-line/80 bg-elevated/35 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <ListChecks size={14} className="text-gold" />
+                      Itens do orçamento
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      Discrimine cada gasto previsto; a soma atualiza o valor total.
+                    </p>
+                  </div>
+                  {normW.items.length > 0 && (
+                    <Badge tone="gold" className="money shrink-0">
+                      {normW.items.length} {normW.items.length === 1 ? 'item' : 'itens'} · {formatBRL(normW.price)}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_112px_auto]">
+                  <Input
+                    label="Item"
+                    value={newItemLabel}
+                    onChange={(e) => setNewItemLabel(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && addWishItem()}
+                    placeholder="Ex.: Passagem, Hospedagem…"
+                  />
+                  <div ref={itemAmountWrapRef}>
+                    <Input
+                      label="Valor"
+                      money
+                      value={newItemAmount}
+                      onChange={(e) => setNewItemAmount(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && addWishItem()}
+                      placeholder="0,00"
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="h-10"
+                    disabled={!newItemLabel.trim() || !(Number(newItemAmount) > 0)}
+                    onClick={addWishItem}
+                  >
+                    <Plus size={15} />Adicionar
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted">Atalhos:</span>
+                  {OTHER_ITEM_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setNewItemLabel(preset)
+                        itemAmountWrapRef.current?.querySelector('input')?.focus()
+                      }}
+                      className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] text-muted transition hover:border-gold/50 hover:text-ink"
+                    >
+                      + {preset}
+                    </button>
+                  ))}
+                </div>
+
+                {normW.items.length > 0 && (
+                  <ul className="divide-y divide-line/60 rounded-xl border border-line/70 bg-surface/70 px-3">
+                    {normW.items.map((item) => {
+                      const sharePct = normW.price > 0 ? Math.round((item.amount / normW.price) * 100) : 0
+                      return (
+                        <li key={item.id} className="flex items-center gap-2 py-2 text-xs">
+                          <input
+                            value={item.label}
+                            onChange={(e) => updateWishItemLabel(item.id, e.target.value)}
+                            aria-label="Nome do item"
+                            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-ink outline-none focus:text-gold"
+                          />
+                          <span className="money shrink-0 text-[11px] text-muted">{sharePct}%</span>
+                          <div className="flex h-8 w-24 shrink-0 items-center gap-1 rounded-lg border border-line bg-elevated px-2 focus-within:border-gold/60">
+                            <span className="select-none text-[11px] text-muted">R$</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              inputMode="decimal"
+                              aria-label={`Valor para ${item.label}`}
+                              value={item.amount || ''}
+                              onChange={(e) => updateWishItemAmount(item.id, e.target.value)}
+                              className="money min-w-0 flex-1 bg-transparent text-right text-xs text-ink outline-none"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeWishItem(item.id)}
+                            aria-label={`Remover item ${item.label}`}
+                            className="rounded-md p-1 text-muted transition hover:bg-neg/15 hover:text-neg"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input
-                label="Valor previsto"
+                label={normW.kind === 'other' && normW.items.length > 0 ? 'Valor previsto (soma dos itens)' : 'Valor previsto'}
                 money
-                value={w.price || ''}
+                readOnly={normW.kind === 'other' && normW.items.length > 0}
+                value={normW.kind === 'other' && normW.items.length > 0 ? normW.price || '' : w.price || ''}
                 onChange={(e) => set('price', num(e.target.value))}
                 placeholder="0,00"
+                hint={
+                  normW.kind === 'other' && normW.items.length > 0
+                    ? `Calculado pela soma dos ${normW.items.length} ${normW.items.length === 1 ? 'item' : 'itens'} acima.`
+                    : undefined
+                }
               />
               <MonthPicker
                 variant="field"
@@ -907,6 +1156,183 @@ export function WishSimulator() {
                   <ProjectionChart data={withWish} />
                 </div>
               </Card>
+
+              {/* Detalhamento por item + Gastos vinculados (Open Finance / Planilha) */}
+              {(normW.items.length > 0 || (activeWish && (Boolean(activeRealized?.txs.length) || status === 'approved' || status === 'acquired'))) && (
+                <Card>
+                  <CardHeader
+                    title="Detalhamento do orçamento e gastos vinculados"
+                    subtitle={
+                      activeWish
+                        ? `${normW.items.length} ${normW.items.length === 1 ? 'item previsto' : 'itens previstos'} · ${activeRealized?.txs.length ?? 0} ${(activeRealized?.txs.length ?? 0) === 1 ? 'gasto vinculado' : 'gastos vinculados'}`
+                        : 'Salve o orçamento para vincular lançamentos ou extratos Open Finance'
+                    }
+                    action={
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!activeWish}
+                        onClick={() => openLinkModal()}
+                      >
+                        <Link2 size={14} />Vincular gasto
+                      </Button>
+                    }
+                  />
+                  <div className="space-y-4 p-5 pt-2">
+                    <div className="grid grid-cols-3 gap-2 rounded-2xl border border-line/80 bg-elevated/40 p-3 text-xs">
+                      <div>
+                        <div className="text-[11px] text-muted">Previsto</div>
+                        <div className="money mt-0.5 text-sm font-semibold text-ink">{formatBRL(r.totalPaid)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-muted">Realizado vinculado</div>
+                        <div className="money mt-0.5 text-sm font-semibold text-gold">
+                          {formatBRL(activeRealized?.totalRealized ?? 0)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[11px] text-muted">Saldo do orçamento</div>
+                        <div
+                          className={cn(
+                            'money mt-0.5 text-sm font-semibold',
+                            r.totalPaid - (activeRealized?.totalRealized ?? 0) >= 0 ? 'text-pos' : 'text-neg',
+                          )}
+                        >
+                          {formatBRL(r.totalPaid - (activeRealized?.totalRealized ?? 0))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {normW.items.length > 0 && (
+                      <ul className="space-y-3">
+                        {normW.items.map((item) => {
+                          const bucket = activeRealized?.byItemId[item.id] ?? { total: 0, txs: [] }
+                          const pct = item.amount > 0 ? Math.min((bucket.total / item.amount) * 100, 100) : 0
+                          const over = item.amount > 0 && bucket.total > item.amount
+                          return (
+                            <li key={item.id} className="rounded-2xl border border-line/70 bg-elevated/25 p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-sm font-medium text-ink">{item.label || 'Item'}</div>
+                                  <div className="mt-0.5 text-xs text-muted">
+                                    Previsto <span className="money text-ink">{formatBRL(item.amount)}</span>
+                                    {bucket.total > 0 && (
+                                      <>
+                                        {' · '}Realizado{' '}
+                                        <span className={cn('money font-medium', over ? 'text-neg' : 'text-pos')}>
+                                          {formatBRL(bucket.total)}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                                {activeWish && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => openLinkModal(item.id)}
+                                  >
+                                    <Link2 size={13} />Vincular
+                                  </Button>
+                                )}
+                              </div>
+
+                              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-elevated">
+                                <div
+                                  className={cn('h-full rounded-full transition-all', over ? 'bg-neg' : 'bg-pos')}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+
+                              {bucket.txs.length > 0 && (
+                                <ul className="mt-2.5 divide-y divide-line/50 border-t border-line/50 pt-1.5">
+                                  {bucket.txs.map((tx) => (
+                                    <li key={tx.id} className="flex items-center justify-between gap-2 py-1.5 text-xs">
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span className="truncate font-medium text-ink">{tx.description}</span>
+                                        {tx.source === 'open-finance' && (
+                                          <Badge tone="gold" className="shrink-0 gap-1 px-1.5 py-0 text-[10px]">
+                                            <Landmark size={10} />Open Finance
+                                          </Badge>
+                                        )}
+                                        <span className="shrink-0 text-[11px] text-muted">{formatDate(tx.date)}</span>
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-2">
+                                        <span className="money font-medium text-ink">{formatBRL(tx.amount)}</span>
+                                        <button
+                                          type="button"
+                                          title="Desvincular gasto"
+                                          aria-label={`Desvincular ${tx.description}`}
+                                          onClick={() => updateTransaction({ ...tx, wishId: undefined, wishItemId: undefined })}
+                                          className="rounded p-1 text-muted transition hover:bg-neg/15 hover:text-neg"
+                                        >
+                                          <Unlink size={12} />
+                                        </button>
+                                      </div>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+
+                    {activeRealized && activeRealized.unassignedTxs.length > 0 && (
+                      <div className="rounded-2xl border border-line/70 bg-elevated/25 p-3">
+                        <div className="mb-2 flex items-center justify-between text-xs">
+                          <span className="font-medium text-ink">
+                            {normW.items.length > 0 ? 'Gastos no orçamento geral (sem item específico)' : 'Gastos vinculados'}
+                          </span>
+                          <span className="money font-semibold text-ink">{formatBRL(activeRealized.unassignedTotal)}</span>
+                        </div>
+                        <ul className="divide-y divide-line/50">
+                          {activeRealized.unassignedTxs.map((tx) => (
+                            <li key={tx.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <span className="truncate font-medium text-ink">{tx.description}</span>
+                                {tx.source === 'open-finance' && (
+                                  <Badge tone="gold" className="shrink-0 gap-1 px-1.5 py-0 text-[10px]">
+                                    <Landmark size={10} />Open Finance
+                                  </Badge>
+                                )}
+                                <span className="shrink-0 text-[11px] text-muted">{formatDate(tx.date)}</span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                {normW.items.length > 0 && (
+                                  <div className="w-36">
+                                    <Select
+                                      compact
+                                      aria-label="Atribuir a item"
+                                      value={tx.wishItemId ?? ''}
+                                      onChange={(v) => updateTransaction({ ...tx, wishItemId: v || undefined })}
+                                      options={[
+                                        { value: '', label: 'Geral' },
+                                        ...normW.items.map((it) => ({ value: it.id, label: it.label || 'Item' })),
+                                      ]}
+                                    />
+                                  </div>
+                                )}
+                                <span className="money font-medium text-ink">{formatBRL(tx.amount)}</span>
+                                <button
+                                  type="button"
+                                  title="Desvincular gasto"
+                                  aria-label={`Desvincular ${tx.description}`}
+                                  onClick={() => updateTransaction({ ...tx, wishId: undefined, wishItemId: undefined })}
+                                  className="rounded p-1 text-muted transition hover:bg-neg/15 hover:text-neg"
+                                >
+                                  <Unlink size={12} />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              )}
             </>
           )}
         </div>
@@ -955,6 +1381,120 @@ export function WishSimulator() {
           </div>
         </>
       )}
+
+      {/* Modal: Vincular gastos (Open Finance / Planilha) ao orçamento */}
+      <Modal
+        open={linkModalOpen}
+        onClose={() => setLinkModalOpen(false)}
+        title={`Vincular gastos · ${activeWish?.label ?? 'Orçamento'}`}
+        footer={<Button variant="secondary" onClick={() => setLinkModalOpen(false)}>Concluir</Button>}
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-muted">Origem dos gastos</span>
+              <div className="flex h-10 rounded-xl border border-line bg-elevated p-0.5 text-xs">
+                {([['all', 'Todos'], ['open-finance', 'Open Finance'], ['manual', 'Manuais']] as ['all' | TxSource, string][]).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setLinkSourceFilter(k)}
+                    className={cn(
+                      'flex-1 rounded-[10px] px-2 transition',
+                      linkSourceFilter === k ? 'bg-surface font-medium text-ink shadow-sm' : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {normW.items.length > 0 && (
+              <Select
+                label="Vincular ao item"
+                value={linkTargetItemId}
+                onChange={setLinkTargetItemId}
+                options={[
+                  { value: '', label: 'Orçamento geral' },
+                  ...normW.items.map((it) => ({ value: it.id, label: `${it.label} (${formatBRL(it.amount)})` })),
+                ]}
+              />
+            )}
+          </div>
+
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+              placeholder="Filtrar por descrição do gasto…"
+              className={cn(fieldClass, 'pl-9')}
+            />
+          </div>
+
+          {linkableExpenses.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line py-10 text-center text-xs text-muted">
+              Nenhuma saída encontrada para esse filtro. Importe movimentações no Open Finance ou lance despesas na planilha.
+            </div>
+          ) : (
+            <ul className="divide-y divide-line rounded-2xl border border-line bg-elevated/30">
+              {linkableExpenses.slice(0, 40).map((tx) => {
+                const cat = categoryMeta(tx.category, categories)
+                const linkedHere = activeWish && tx.wishId === activeWish.id
+                const sameTarget = linkedHere && (tx.wishItemId ?? '') === linkTargetItemId
+                const otherWish = tx.wishId && tx.wishId !== activeWish?.id
+                  ? wishes.find((wItem) => wItem.id === tx.wishId)?.label
+                  : undefined
+                const linkedItemName = linkedHere && tx.wishItemId
+                  ? normW.items.find((it) => it.id === tx.wishItemId)?.label
+                  : undefined
+                return (
+                  <li key={tx.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: cat.color }} />
+                        <span className="truncate text-sm font-medium text-ink">{tx.description}</span>
+                        {tx.source === 'open-finance' && (
+                          <Badge tone="gold" className="shrink-0 gap-1 px-1.5 py-0 text-[10px]">
+                            <Landmark size={10} />Open Finance
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted">
+                        {formatDate(tx.date)} · {cat.label}
+                        {linkedItemName ? ` · Item: ${linkedItemName}` : linkedHere ? ' · Orçamento geral' : ''}
+                        {otherWish ? ` · Em "${otherWish}"` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <span className="money text-sm font-semibold text-ink">{formatBRL(tx.amount)}</span>
+                      <Button
+                        size="sm"
+                        variant={sameTarget ? 'primary' : 'secondary'}
+                        onClick={() => toggleLinkTx(tx)}
+                      >
+                        {sameTarget ? (
+                          <>
+                            <Check size={13} />Vinculado
+                          </>
+                        ) : linkedHere ? (
+                          'Mover p/ item'
+                        ) : (
+                          <>
+                            <Link2 size={13} />Vincular
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </Modal>
     </>
   )
 }

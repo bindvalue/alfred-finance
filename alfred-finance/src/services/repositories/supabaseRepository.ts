@@ -26,6 +26,7 @@ const txFromRow = (r: Row): Transaction => ({
   fixedExpenseId: r.fixed_expense_id ?? undefined,
   paymentMethod: r.payment_method, status: r.status, paidAt: r.paid_at ?? undefined,
   source: r.source, externalId: r.external_id ?? undefined,
+  wishId: r.wish_id ?? undefined, wishItemId: r.wish_item_id ?? undefined,
 })
 
 const txToRow = (t: Transaction, userId: string): Row => ({
@@ -38,6 +39,7 @@ const txToRow = (t: Transaction, userId: string): Row => ({
   payment_method: t.paymentMethod, status: t.status,
   paid_at: t.status === 'paid' ? (t.paidAt ?? t.date) : null,
   source: t.source, external_id: t.externalId ?? null,
+  wish_id: t.wishId ?? null, wish_item_id: t.wishItemId ?? null,
 })
 
 const fail = (error: { message: string } | null) => { if (error) throw new Error(error.message) }
@@ -158,6 +160,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
         imported: (im.data ?? []).map<ExternalTransaction>((e) => ({
           id: e.id, accountId: e.account_id, date: e.date, description: e.description, amount: Number(e.amount),
           suggestedCategory: e.suggested_category, matchedTransactionId: e.matched_transaction_id ?? undefined,
+          wishId: e.wish_id ?? undefined, wishItemId: e.wish_item_id ?? undefined,
         })),
       },
     }
@@ -275,6 +278,7 @@ export function createSupabaseRepository(db: SupabaseClient, userId: string): Fi
       await syncSet('of_transactions', s.imported.map((e) => ({
         user_id: userId, id: e.id, account_id: e.accountId, date: e.date, description: e.description,
         amount: e.amount, suggested_category: e.suggestedCategory, matched_transaction_id: e.matchedTransactionId ?? null,
+        wish_id: e.wishId ?? null, wish_item_id: e.wishItemId ?? null,
       })))
       fail((await db.from('profiles').update({ of_last_sync: s.lastSync ?? null }).eq('id', userId)).error)
     },

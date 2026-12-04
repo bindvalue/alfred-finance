@@ -1,7 +1,7 @@
 import type {
   Advice, AssetClass, CategoryId, Filters, FixedExpense, InvestmentAsset, InvestmentModality,
   Profile, ProjectionPoint, ReserveLiquidityModality, Transaction, Verdict, WishAlternative,
-  WishInput, WishPaymentMode, WishResult,
+  WishInput, WishItem, WishPaymentMode, WishResult, WishSimulation,
 } from '@/types'
 import { addMonths, currentMonth, dateInMonth, formatBRL, formatPct, monthDiff, monthLabel, monthOf, todayISO, uid } from '@/utils/format'
 
@@ -45,6 +45,13 @@ export function filterTransactions(txs: Transaction[], f: Filters): Transaction[
       if (f.status === 'overdue') return t.status === 'pending' && t.date < today
       if (f.status === 'future') return t.status === 'pending' && t.date > today
       return true
+    })
+    .filter((t) => !f.source || f.source === 'all' || t.source === f.source)
+    .filter((t) => {
+      if (!f.wishId || f.wishId === 'all') return true
+      if (f.wishId === 'linked') return Boolean(t.wishId)
+      if (f.wishId === 'unlinked') return !t.wishId
+      return t.wishId === f.wishId
     })
     .filter((t) => !q || t.description.toLowerCase().includes(q))
     .sort((a, b) => (a.date < b.date ? 1 : -1))
@@ -363,12 +370,24 @@ export function inferPaymentMode(input: WishInput): WishPaymentMode {
 
 export function normalizeWishInput(raw: WishInput): Required<WishInput> {
   const paymentMode = inferPaymentMode(raw)
-  const price = Math.max(Number(raw.price) || 0, 0)
+  const items: WishItem[] = Array.isArray(raw.items)
+    ? raw.items
+        .filter((i) => i && typeof i.id === 'string')
+        .map((i) => ({
+          id: i.id,
+          label: String(i.label ?? ''),
+          amount: Math.round(Math.max(Number(i.amount) || 0, 0) * 100) / 100,
+          ...(i.note ? { note: String(i.note) } : {}),
+        }))
+    : []
+  const itemsTotal = Math.round(sum(items.map((i) => i.amount)) * 100) / 100
+  const price = items.length > 0 ? itemsTotal : Math.max(Number(raw.price) || 0, 0)
   return {
     label: raw.label ?? '',
     kind: raw.kind ?? 'equipment',
     paymentMode,
     price,
+    items,
     cashDiscountPct: Math.min(Math.max(Number(raw.cashDiscountPct) || 0, 0), 90),
     oneTimeExtras: Math.max(Number(raw.oneTimeExtras) || 0, 0),
     downPayment: Math.min(Math.max(Number(raw.downPayment) || 0, 0), price),
@@ -378,6 +397,51 @@ export function normalizeWishInput(raw: WishInput): Required<WishInput> {
     maintenanceMonthly: Math.max(Number(raw.maintenanceMonthly) || 0, 0),
     taxesYearly: Math.max(Number(raw.taxesYearly) || 0, 0),
     startMonth: raw.startMonth || addMonths(currentMonth(), 1),
+  }
+}
+
+export interface WishRealizedSummary {
+  txs: Transaction[]
+  totalRealized: number
+  openFinanceCount: number
+  byItemId: Record<string, { total: number; txs: Transaction[] }>
+  unassignedTxs: Transaction[]
+  unassignedTotal: number
+}
+
+export function summarizeWishRealized(wish: WishSimulation, txs: Transaction[]): WishRealizedSummary {
+  const validItemIds = new Set((wish.input.items ?? []).map((i) => i.id))
+  const linked = txs
+    .filter((t) => t.wishId === wish.id)
+    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : 0))
+
+  const byItemId: Record<string, { total: number; txs: Transaction[] }> = {}
+  const unassignedTxs: Transaction[] = []
+  let totalRealized = 0
+  let unassignedTotal = 0
+  let openFinanceCount = 0
+
+  for (const t of linked) {
+    totalRealized += t.amount
+    if (t.source === 'open-finance') openFinanceCount += 1
+    if (t.wishItemId && validItemIds.has(t.wishItemId)) {
+      const bucket = byItemId[t.wishItemId] ?? { total: 0, txs: [] }
+      bucket.total = Math.round((bucket.total + t.amount) * 100) / 100
+      bucket.txs.push(t)
+      byItemId[t.wishItemId] = bucket
+    } else {
+      unassignedTxs.push(t)
+      unassignedTotal += t.amount
+    }
+  }
+
+  return {
+    txs: linked,
+    totalRealized: Math.round(totalRealized * 100) / 100,
+    openFinanceCount,
+    byItemId,
+    unassignedTxs,
+    unassignedTotal: Math.round(unassignedTotal * 100) / 100,
   }
 }
 

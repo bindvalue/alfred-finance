@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
-  ArrowDownRight, ArrowUpRight, Check, CheckCheck, Landmark, List, MoreHorizontal,
+  ArrowDownRight, ArrowUpRight, Check, CheckCheck, Gem, Landmark, List, MoreHorizontal,
   Pencil, Plus, RotateCcw, Scale, Table2, Tags, Trash2, Wallet,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Layout'
@@ -22,7 +22,7 @@ import { cn } from '@/utils/cn'
 
 export function Transactions() {
   const {
-    filtered, transactions, filters, setFilters, categories, profile,
+    filtered, transactions, filters, setFilters, categories, profile, wishes,
     updateTransaction, settleTransactions, removeTransaction, removeTransactionGroup,
   } = useFinance()
   const [viewMode, setViewMode] = useState<'sheet' | 'list'>('sheet')
@@ -40,6 +40,8 @@ export function Transactions() {
     filters.type !== 'all' ||
     filters.recurrence !== 'all' ||
     filters.status !== 'all' ||
+    (Boolean(filters.source) && filters.source !== 'all') ||
+    (Boolean(filters.wishId) && filters.wishId !== 'all') ||
     filters.search.trim().length > 0
 
   const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
@@ -155,13 +157,23 @@ export function Transactions() {
             <ul className="divide-y divide-line">
               {filtered.map((t) => {
                 const cat = categoryMeta(t.category, categories)
+                const linkedWish = t.wishId ? wishes.find((w) => w.id === t.wishId) : undefined
+                const linkedWishItem = linkedWish && t.wishItemId
+                  ? linkedWish.input.items?.find((it) => it.id === t.wishItemId)?.label
+                  : undefined
                 return (
                   <li key={t.id} className="flex items-center gap-3 px-4 py-3 hover:bg-elevated/50">
                     <span className="h-9 w-1 shrink-0 rounded-full" style={{ background: cat.color }} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="truncate text-sm font-medium">{t.description}</span>
                         {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={11} />Open Finance</Badge>}
+                        {linkedWish && (
+                          <Badge tone="gold">
+                            <Gem size={11} />
+                            {linkedWish.label}{linkedWishItem ? ` · ${linkedWishItem}` : ''}
+                          </Badge>
+                        )}
                         {t.installment && <Badge>{t.installment.current}/{t.installment.total}</Badge>}
                         {t.recurrence === 'monthly' && (
                           <Badge title={t.fixedExpenseId ? 'Sincronizada com o Perfil' : undefined}>Fixa</Badge>

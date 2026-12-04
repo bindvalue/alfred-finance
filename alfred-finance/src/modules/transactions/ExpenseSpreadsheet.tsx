@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, CheckCheck, Landmark, MoreHorizontal, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
+import { Check, CheckCheck, Gem, Landmark, MoreHorizontal, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -22,7 +22,7 @@ interface Props {
 
 export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
   const {
-    filtered, transactions, filters, setFilters, categories, profile,
+    filtered, transactions, filters, setFilters, categories, profile, wishes,
     addTransaction, addTransactions, updateTransaction, settleTransactions, removeTransaction, removeTransactionGroup,
   } = useFinance()
   const today = todayISO()
@@ -141,6 +141,8 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
     filters.type !== 'all' ||
     filters.recurrence !== 'all' ||
     filters.status !== 'all' ||
+    (Boolean(filters.source) && filters.source !== 'all') ||
+    (Boolean(filters.wishId) && filters.wishId !== 'all') ||
     filters.search.trim().length > 0
 
   const income = filtered.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0)
@@ -330,6 +332,10 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
               <tbody className="divide-y divide-line">
                 {filtered.map((t) => {
                   const rowCats = t.type === 'income' ? incomeCategories(categories) : expenseCategories(categories)
+                  const linkedWish = t.wishId ? wishes.find((w) => w.id === t.wishId) : undefined
+                  const linkedWishItem = linkedWish && t.wishItemId
+                    ? linkedWish.input.items?.find((it) => it.id === t.wishItemId)?.label
+                    : undefined
                   return (
                     <tr key={t.id} className="group hover:bg-elevated/35">
                       <td className="px-3 py-2">
@@ -352,9 +358,15 @@ export function ExpenseSpreadsheet({ onEdit, onOpenCategories }: Props) {
                         ) : (
                           <div>
                             <button type="button" onClick={() => { setEditingDescId(t.id); setEditingDescVal(t.description) }}
-                              className="flex w-full items-center gap-2 text-left font-medium hover:text-gold">
+                              className="flex w-full flex-wrap items-center gap-1.5 text-left font-medium hover:text-gold">
                               <span className="truncate">{t.description}</span>
                               {t.source === 'open-finance' && <Badge tone="gold"><Landmark size={10} />OF</Badge>}
+                              {linkedWish && (
+                                <Badge tone="gold">
+                                  <Gem size={10} />
+                                  {linkedWish.label}{linkedWishItem ? ` · ${linkedWishItem}` : ''}
+                                </Badge>
+                              )}
                             </button>
                             {t.status === 'paid' && t.paidAt && t.paidAt !== t.date && (
                               <div className="mt-0.5 text-[11px] text-muted">
